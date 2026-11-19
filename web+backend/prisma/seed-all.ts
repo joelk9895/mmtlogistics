@@ -308,6 +308,71 @@ async function seedAll() {
     }
   }
 
+  // Seed Pending Driver Leave Requests for review
+  const abdulId = seededDrivers['DRV-003'];
+  if (abdulId) {
+    const nextWeek = new Date();
+    nextWeek.setDate(nextWeek.getDate() + 5);
+    const returnDate = new Date(nextWeek);
+    returnDate.setDate(returnDate.getDate() + 4);
+
+    const existingPendingLeave = await prisma.driverLeave.findFirst({
+      where: { driverId: abdulId, status: 'PENDING' },
+    });
+    if (!existingPendingLeave) {
+      await prisma.driverLeave.create({
+        data: {
+          driverId: abdulId,
+          startDate: nextWeek,
+          endDate: returnDate,
+          reason: 'Family event and medical check-up in Lahore',
+          status: 'PENDING',
+        },
+      });
+      console.log('   ✓ Added pending leave request for Abdul Rahman (DRV-003)');
+    }
+  }
+
+  // Seed Pending Driver Expenses / Reimbursement Claims
+  console.log('\n💳 Seeding Driver Expense Claims...');
+  const ahmedId = seededDrivers['DRV-001'];
+  if (ahmedId) {
+    const existingExpense = await prisma.driverExpense.findFirst({
+      where: { driverId: ahmedId, category: 'FUEL' },
+    });
+    if (!existingExpense) {
+      await prisma.driverExpense.create({
+        data: {
+          driverId: ahmedId,
+          category: 'FUEL',
+          amount: 320.50,
+          description: 'Emergency diesel refill at SASCO Station (Dammam Highway)',
+          status: 'PENDING',
+          date: new Date(),
+        },
+      });
+      console.log('   ✓ Added pending fuel expense for Ahmed Al-Harbi (DRV-001)');
+    }
+  }
+  if (abdulId) {
+    const existingExpense = await prisma.driverExpense.findFirst({
+      where: { driverId: abdulId, category: 'TOLL' },
+    });
+    if (!existingExpense) {
+      await prisma.driverExpense.create({
+        data: {
+          driverId: abdulId,
+          category: 'TOLL',
+          amount: 85.00,
+          description: 'Expressway toll gates between Jeddah and Yanbu',
+          status: 'PENDING',
+          date: new Date(),
+        },
+      });
+      console.log('   ✓ Added pending toll expense for Abdul Rahman (DRV-003)');
+    }
+  }
+
   // 5. Seed Vehicles with assigned drivers
   console.log('\n🚛 Seeding Vehicles & Driver Assignments...');
   const vehiclesData = [
@@ -742,6 +807,119 @@ async function seedAll() {
     } else {
       await prisma.vehicle.create({ data: v as any });
       console.log(`   ✓ Created ${v.fleetNumber} (${v.make} ${v.model})`);
+    }
+  }
+
+  // 6. Seed Vehicle Maintenance & Inspection Records for VH-001
+  const vh001 = await prisma.vehicle.findUnique({ where: { fleetNumber: 'VH-001' } });
+  if (vh001) {
+    const existingMaint = await prisma.maintenanceRecord.findFirst({ where: { vehicleId: vh001.id } });
+    if (!existingMaint) {
+      await prisma.maintenanceRecord.create({
+        data: {
+          vehicleId: vh001.id,
+          title: 'Scheduled 140,000 km Service (A-Service)',
+          description: 'Engine oil and filter change, air filter replacement, brake pads check, transmission fluid inspection.',
+          type: 'PREVENTIVE',
+          status: 'COMPLETED',
+          scheduledDate: new Date('2024-10-15'),
+          completedDate: new Date('2024-10-16'),
+          odometerAtService: 140200,
+          laborCostSar: 650,
+          partsCostSar: 1200,
+          totalCostSar: 1850,
+          vendor: 'Juffali Mercedes-Benz Commercial Service Riyadh',
+          partsReplaced: 'Oil Filter, Engine Oil (40L Synthetic), Air Filter Cartridge',
+          nextServiceDate: new Date('2025-04-15'),
+          nextServiceKm: 155000,
+        },
+      });
+      console.log('   ✓ Seeded maintenance record for VH-001');
+    }
+
+    const existingInsp = await prisma.vehicleInspection.findFirst({ where: { vehicleId: vh001.id } });
+    if (!existingInsp) {
+      await prisma.vehicleInspection.create({
+        data: {
+          vehicleId: vh001.id,
+          inspectionType: 'PRE_TRIP',
+          inspectedBy: 'Ahmed Al-Harbi (DRV-001)',
+          date: new Date(),
+          overallResult: 'PASS',
+          odometerKm: 142500,
+          checklistJson: JSON.stringify({
+            tires: 'PASS',
+            brakes: 'PASS',
+            fluids: 'PASS',
+            lights: 'PASS',
+            reefer: 'PASS',
+            mirrors: 'PASS',
+            safetyKit: 'PASS',
+          }),
+          notes: 'Pre-trip departure inspection passed. All systems green.',
+        },
+      });
+      console.log('   ✓ Seeded pre-trip inspection for VH-001');
+    }
+  }
+
+  // Seed maintenance record for VH-002 (Scheduled Corrective Service)
+  const vh002 = await prisma.vehicle.findUnique({ where: { fleetNumber: 'VH-002' } });
+  if (vh002) {
+    const existingMaint2 = await prisma.maintenanceRecord.findFirst({ where: { vehicleId: vh002.id } });
+    if (!existingMaint2) {
+      await prisma.maintenanceRecord.create({
+        data: {
+          vehicleId: vh002.id,
+          title: 'Thermo King Reefer Unit Sensor Calibration & Belt Tensioning',
+          description: 'Temperature fluctuation detected on Jeddah route (+4°C above setpoint). Requires sensor recalibration and serpentine compressor belt tensioning.',
+          type: 'CORRECTIVE',
+          status: 'SCHEDULED',
+          scheduledDate: new Date(),
+          odometerAtService: 88500,
+          laborCostSar: 450,
+          partsCostSar: 750,
+          totalCostSar: 1200,
+          vendor: 'Zahid Tractor & Machinery - Reefer Division Jeddah',
+          invoiceNumber: 'INV-ZHD-2024-8841',
+          partsReplaced: 'Thermo King Drive Belt #41-8312, Dual Probe Temperature Sensor',
+          warrantyUntil: new Date('2025-11-01'),
+        },
+      });
+      console.log('   ✓ Seeded scheduled maintenance work order for VH-002');
+    }
+  }
+
+  // Seed maintenance record for VH-003 (In-Progress Emergency Repair)
+  const vh003 = await prisma.vehicle.findUnique({ where: { fleetNumber: 'VH-003' } });
+  if (vh003) {
+    const existingMaint3 = await prisma.maintenanceRecord.findFirst({ where: { vehicleId: vh003.id } });
+    if (!existingMaint3) {
+      await prisma.maintenanceRecord.create({
+        data: {
+          vehicleId: vh003.id,
+          title: 'Hydraulic Brake Booster Line Pressure Leak Repair',
+          description: 'Air-over-hydraulic line pressure drop warning on highway. Towed to depot workshop. Repairing high-pressure steel-braided line and flushing DOT4 fluid.',
+          type: 'EMERGENCY',
+          status: 'IN_PROGRESS',
+          scheduledDate: new Date(),
+          startDate: new Date(),
+          odometerAtService: 112000,
+          laborCostSar: 800,
+          partsCostSar: 1400,
+          totalCostSar: 2200,
+          vendor: 'Al-Jazirah Vehicles Fleet Workshop Riyadh',
+          invoiceNumber: 'AJV-WO-9021',
+          partsReplaced: 'High-pressure brake booster line, master cylinder seal kit, 10L hydraulic fluid',
+          warrantyUntil: new Date('2025-08-30'),
+        },
+      });
+
+      await prisma.vehicle.update({
+        where: { id: vh003.id },
+        data: { status: 'IN_MAINTENANCE' },
+      });
+      console.log('   ✓ Seeded in-progress emergency repair and grounded VH-003');
     }
   }
 

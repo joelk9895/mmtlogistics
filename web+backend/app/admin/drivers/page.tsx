@@ -434,6 +434,18 @@ export default function DriversPage() {
 
   useEffect(() => { fetchData(); }, []);
 
+  // Open driver details if ?view= or ?driverId= is in URL
+  useEffect(() => {
+    if (typeof window !== 'undefined' && drivers.length > 0) {
+      const params = new URLSearchParams(window.location.search);
+      const viewId = params.get('view') || params.get('driverId');
+      if (viewId) {
+        const found = drivers.find(d => d.id === viewId || d.employeeId === viewId);
+        if (found) setSelectedDriver(found);
+      }
+    }
+  }, [drivers]);
+
   const set = (key: string, value: any) => setFormData(prev => ({ ...prev, [key]: value ?? '' }));
 
   const handleSubmit = async (e: React.FormEvent) => {

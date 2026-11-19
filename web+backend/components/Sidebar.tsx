@@ -12,6 +12,7 @@ const navItems = [
   { name: 'Drivers', href: '/admin/drivers', icon: '◉', shortcutKey: 'D' },
   { name: 'Vehicles', href: '/admin/vehicles', icon: '▣', shortcutKey: 'V' },
   { name: 'Vehicle Types', href: '/admin/vehicles/types', icon: '⬡' },
+  { name: 'Maintenance', href: '/admin/maintenance', icon: '🔧', shortcutKey: 'M' },
   { name: 'Settings', href: '/admin/settings', icon: '⚙', shortcutKey: 'S' },
 ];
 
@@ -20,6 +21,8 @@ const quickActions = [
   { label: 'New Customer', href: '/admin/customers', param: 'create', shortcut: 'C', icon: '◎' },
   { label: 'New Driver', href: '/admin/drivers', param: 'create', shortcut: 'D', icon: '◉' },
   { label: 'New Vehicle', href: '/admin/vehicles', param: 'create', shortcut: 'V', icon: '▣' },
+  { label: 'Schedule Maintenance', href: '/admin/maintenance', param: 'create', shortcut: 'M', icon: '🔧' },
+  { label: 'Review Requests & Approvals', href: '/admin', param: 'requests', shortcut: 'R', icon: '⚡' },
 ];
 
 export default function Sidebar() {
@@ -31,6 +34,28 @@ export default function Sidebar() {
   const [activeIndex, setActiveIndex] = useState(0);
   const commandRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState<number>(0);
+  const [pendingMaintenanceCount, setPendingMaintenanceCount] = useState<number>(0);
+
+  useEffect(() => {
+    const loadRequestsSummary = () => {
+      fetch('/api/admin/requests?limit=1')
+        .then(r => r.json())
+        .then(data => {
+          if (data?.summary?.totalPending !== undefined) {
+            setPendingRequestsCount(data.summary.totalPending);
+          }
+          if (data?.summary?.pendingMaintenance !== undefined) {
+            setPendingMaintenanceCount(data.summary.pendingMaintenance);
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadRequestsSummary();
+    const interval = setInterval(loadRequestsSummary, 30000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Global keyboard shortcut: Ctrl/Cmd + K for command palette
   useEffect(() => {
@@ -182,6 +207,22 @@ export default function Sidebar() {
               >
                 <span className={`text-xs ${isActive && item.accent ? 'opacity-100' : 'opacity-60'}`}>{item.icon}</span>
                 <span className="flex-1">{item.name}</span>
+                {item.name === 'Overview' && pendingRequestsCount > 0 && (
+                  <span
+                    title={`${pendingRequestsCount} pending driver request(s) awaiting approval`}
+                    className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-black shadow-sm tabular-nums mr-1"
+                  >
+                    {pendingRequestsCount}
+                  </span>
+                )}
+                {item.name === 'Maintenance' && pendingMaintenanceCount > 0 && (
+                  <span
+                    title={`${pendingMaintenanceCount} scheduled/overdue maintenance record(s)`}
+                    className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 tabular-nums mr-1"
+                  >
+                    {pendingMaintenanceCount}
+                  </span>
+                )}
                 {item.shortcutKey && (
                   <span className="text-[9px] font-mono text-[var(--muted)]/40 opacity-0 group-hover:opacity-100 transition-opacity" title={`G then ${item.shortcutKey}`}>
                     G{item.shortcutKey}
