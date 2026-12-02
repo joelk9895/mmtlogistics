@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server';
 import { writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { authenticate } from '@/lib/auth';
+import { OPERATIONAL_ROLES } from '@/lib/auth-policy';
 
 export async function POST(request: Request) {
-  const authError = await authenticate(request);
+  const authError = await authenticate(request, OPERATIONAL_ROLES);
   if (authError) return authError;
 
   try {

@@ -137,14 +137,29 @@ describe('lib/auth: authenticate', () => {
     assert.equal(result, null);
   });
 
-  it('allows requests with valid JWT Bearer session', async () => {
-    const jwt = await encrypt({ userId: 'drv-22', role: 'DRIVER', email: 'd22@mmt.sa' });
-    const req = new Request('https://example.com/api/driver/jobs', {
-      headers: { Authorization: `Bearer ${jwt}` },
+  it('allows ADMIN JWT Bearer sessions by default, rejects DRIVER with 403, and allows DRIVER when OPERATIONAL_ROLES is specified', async () => {
+    const adminJwt = await encrypt({ userId: 'adm-1', role: 'ADMIN', email: 'admin@mmt.sa' });
+    const adminReq = new Request('https://example.com/api/orders', {
+      headers: { Authorization: `Bearer ${adminJwt}` },
     });
 
-    const result = await authenticate(req);
-    assert.equal(result, null);
+    assert.equal(await authenticate(adminReq), null);
+
+    const driverJwt = await encrypt({ userId: 'drv-22', role: 'DRIVER', email: 'd22@mmt.sa' });
+    const ordersReq = new Request('https://example.com/api/orders', {
+      headers: { Authorization: `Bearer ${driverJwt}` },
+    });
+
+    const forbiddenRes = await authenticate(ordersReq);
+    assert.ok(forbiddenRes);
+    assert.equal(forbiddenRes.status, 403);
+    assert.deepEqual(await forbiddenRes.json(), { error: 'Forbidden' });
+
+    const uploadReq = new Request('https://example.com/api/upload', {
+      headers: { Authorization: `Bearer ${driverJwt}` },
+    });
+
+    assert.equal(await authenticate(uploadReq, ['ADMIN', 'DISPATCHER', 'DRIVER']), null);
   });
 
   it('returns 401 Unauthorized NextResponse when credentials are missing or invalid', async () => {

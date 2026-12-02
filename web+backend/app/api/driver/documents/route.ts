@@ -9,12 +9,17 @@ import {
   invalidateApiCacheTags,
 } from '@/lib/api-cache';
 import { respondWithCachedPayload } from '@/lib/api-response';
+import { OPERATIONAL_ROLES, isRoleAuthorized } from '@/lib/auth-policy';
 
 export async function GET(request: Request) {
   try {
     const session = await getSession(request);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!isRoleAuthorized(session.role, OPERATIONAL_ROLES)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     let driverId = session.driverId;
@@ -95,6 +100,10 @@ export async function POST(request: Request) {
     const session = await getSession(request);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!isRoleAuthorized(session.role, OPERATIONAL_ROLES)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     let driverId = session.driverId;

@@ -2,12 +2,17 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { createOptimizedJsonResponse } from '@/lib/api-response';
+import { ADMIN_DISPATCHER_ROLES, OPERATIONAL_ROLES, isRoleAuthorized } from '@/lib/auth-policy';
 
 export async function POST(request: Request) {
   try {
     const session = await getSession(request);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!isRoleAuthorized(session.role, OPERATIONAL_ROLES)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const { latitude, longitude, speed, heading } = await request.json();
@@ -58,6 +63,10 @@ export async function GET(request: Request) {
     const session = await getSession(request);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!isRoleAuthorized(session.role, ADMIN_DISPATCHER_ROLES)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     // Get drivers that have updated location in the last 24 hours
