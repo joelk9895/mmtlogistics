@@ -5,6 +5,22 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useKeyboard } from '@/components/KeyboardProvider';
 import dynamic from 'next/dynamic';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Calendar,
+  CalendarOff,
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Loader2,
+  Package,
+  Plus,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { CloseButton, Skeleton, StatusBadge } from '@/components/ui/AdminPrimitives';
+import { PRIMARY_BUTTON_CLASS } from '@/lib/ui-styles';
 
 const MapDisplay = dynamic(() => import('@/components/MapDisplay'), {
   ssr: false,
@@ -167,9 +183,10 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    fetchStatsAndRequests();
-
     const loadDrivers = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       fetch('/api/driver/location')
         .then(r => r.json())
         .then(data => {
@@ -178,12 +195,29 @@ export default function Dashboard() {
         .catch(() => {});
     };
 
+    const loadStatsIfVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      fetchStatsAndRequests();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadDrivers();
+        fetchStatsAndRequests();
+      }
+    };
+
+    fetchStatsAndRequests();
     loadDrivers();
-    const interval = setInterval(loadDrivers, 15000); // Poll every 15s for live fleet movement
-    const requestsInterval = setInterval(fetchStatsAndRequests, 30000); // Refresh requests queue every 30s
+    const interval = setInterval(loadDrivers, 15000);
+    const requestsInterval = setInterval(loadStatsIfVisible, 30000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       clearInterval(interval);
       clearInterval(requestsInterval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -254,10 +288,9 @@ export default function Dashboard() {
         throw new Error('Failed to update request');
       }
 
-      // Show inline visual success feedback
       const feedbackMessage = item.type === 'MAINTENANCE'
-        ? (status === 'APPROVED' ? 'In Progress 🔧' : 'Cancelled ✕')
-        : (status === 'APPROVED' ? 'Approved ✓' : 'Rejected ✕');
+        ? (status === 'APPROVED' ? 'In Progress' : 'Cancelled')
+        : (status === 'APPROVED' ? 'Approved' : 'Rejected');
 
       setActionFeedback(prev => ({
         ...prev,
@@ -316,17 +349,6 @@ export default function Dashboard() {
     };
   };
 
-  const STATUS_STYLES: Record<string, { color: string; bg: string }> = {
-    PENDING: { color: 'text-amber-500', bg: 'bg-amber-500/10' },
-    IN_TRANSIT: { color: 'text-blue-500', bg: 'bg-blue-500/10' },
-    DELIVERED: { color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-    CANCELLED: { color: 'text-red-500', bg: 'bg-red-500/10' },
-  };
-
-  const Skeleton = ({ className = '' }: { className?: string }) => (
-    <div className={`skeleton ${className}`} />
-  );
-
   const pendingLeavesCount = stats?.requests?.pendingLeaves ?? 0;
   const pendingExpensesCount = stats?.requests?.pendingExpenses ?? 0;
   const pendingMaintenanceCount = stats?.requests?.pendingMaintenance ?? 0;
@@ -365,8 +387,9 @@ export default function Dashboard() {
               {totalPendingRequests} Request{totalPendingRequests > 1 ? 's' : ''} Awaiting Review
             </button>
           )}
-          <Link href="/admin/orders?create=1" className="border border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)] rounded-lg px-4 py-2.5 text-sm font-medium hover:opacity-90 transition-opacity">
-            + New Order
+          <Link href="/admin/orders?create=1" className={PRIMARY_BUTTON_CLASS}>
+            <Plus className="w-4 h-4" />
+            <span>New Order</span>
           </Link>
         </div>
       </div>
@@ -547,7 +570,8 @@ export default function Dashboard() {
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/20">
-                  ✓ All Clear
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>All Clear</span>
                 </span>
               )}
             </div>
@@ -576,7 +600,8 @@ export default function Dashboard() {
                   : 'text-[var(--muted)] hover:text-amber-500'
               }`}
             >
-              <span>🌴 Leaves</span>
+              <CalendarOff className="w-3.5 h-3.5" />
+              <span>Leaves</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums ${
                 pendingLeavesCount > 0 ? 'bg-amber-500/20 text-amber-500 font-bold' : 'opacity-60'
               }`}>
@@ -591,7 +616,8 @@ export default function Dashboard() {
                   : 'text-[var(--muted)] hover:text-purple-400'
               }`}
             >
-              <span>💳 Expenses</span>
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>Expenses</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums ${
                 pendingExpensesCount > 0 ? 'bg-purple-500/20 text-purple-400 font-bold' : 'opacity-60'
               }`}>
@@ -606,7 +632,8 @@ export default function Dashboard() {
                   : 'text-[var(--muted)] hover:text-sky-400'
               }`}
             >
-              <span>🔧 Maintenance</span>
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Maintenance</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums ${
                 pendingMaintenanceCount > 0 ? 'bg-sky-500/20 text-sky-400 font-bold' : 'opacity-60'
               }`}>
@@ -632,8 +659,8 @@ export default function Dashboard() {
           </div>
         ) : filteredRequests.length === 0 ? (
           <div className="py-10 px-6 rounded-xl border border-dashed border-[var(--border)] flex flex-col items-center justify-center text-center">
-            <div className="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center text-xl mb-3">
-              ✓
+            <div className="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center mb-3">
+              <CheckCircle2 className="w-6 h-6" />
             </div>
             <h3 className="text-sm font-semibold">Zero Pending Requests</h3>
             <p className="text-xs text-[var(--muted)] max-w-md mt-1 mb-4">
@@ -703,7 +730,11 @@ export default function Dashboard() {
                             ? 'bg-purple-500/10 text-purple-400 border border-purple-500/30'
                             : 'bg-sky-500/10 text-sky-400 border border-sky-500/30'
                         }`}>
-                          {isMaintenance ? '🔧' : item.driver.name.split(' ').map(n => n[0]).slice(0, 2).join('')}
+                          {isMaintenance ? (
+                            <Wrench className="w-4 h-4" />
+                          ) : (
+                            item.driver.name.split(' ').map(n => n[0]).slice(0, 2).join('')
+                          )}
                         </div>
                       )}
 
@@ -716,11 +747,22 @@ export default function Dashboard() {
                               ? 'bg-purple-500/15 text-purple-400 border border-purple-500/30'
                               : 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
                           }`}>
-                            {isLeave
-                              ? '🌴 Leave Application'
-                              : isExpense
-                              ? `💳 ${item.expenseDetails?.category?.replace('_', ' ') || 'Expense'}`
-                              : `🔧 ${item.maintenanceDetails?.maintenanceType || 'Maintenance'}`}
+                            {isLeave ? (
+                              <>
+                                <CalendarOff className="w-3 h-3" />
+                                <span>Leave Application</span>
+                              </>
+                            ) : isExpense ? (
+                              <>
+                                <CreditCard className="w-3 h-3" />
+                                <span>{item.expenseDetails?.category?.replace('_', ' ') || 'Expense'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Wrench className="w-3 h-3" />
+                                <span>{item.maintenanceDetails?.maintenanceType || 'Maintenance'}</span>
+                              </>
+                            )}
                           </span>
                           <span className="text-[11px] text-[var(--muted)]">
                             {timeAgo(item.createdAt)}
@@ -762,8 +804,9 @@ export default function Dashboard() {
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between flex-wrap gap-2">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-[var(--foreground)]">
-                                📅 {formatDate(item.leaveDetails.startDate)} — {formatDate(item.leaveDetails.endDate)}
+                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground)]">
+                                <Calendar className="w-3.5 h-3.5 text-[var(--muted)]" />
+                                <span>{formatDate(item.leaveDetails.startDate)} — {formatDate(item.leaveDetails.endDate)}</span>
                               </span>
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-500">
                                 {item.leaveDetails.daysCount} {item.leaveDetails.daysCount === 1 ? 'day' : 'days'}
@@ -851,21 +894,26 @@ export default function Dashboard() {
                             ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/30'
                             : 'bg-red-500/20 text-red-500 border border-red-500/30'
                         }`}>
-                          {feedback.message}
+                          {feedback.status === 'APPROVED' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <X className="w-3.5 h-3.5" />
+                          )}
+                          <span>{feedback.message}</span>
                         </div>
                       ) : (
                         <>
                           <button
                             onClick={() => handleRequestAction(item, 'APPROVED')}
                             disabled={!!inProgress}
-                            className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-xs transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"
+                            className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-xs transition-colors shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             {inProgress === 'APPROVED' ? (
-                              <span className="animate-spin text-xs">⟳</span>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <span>✓</span>
+                              <Check className="w-3.5 h-3.5" />
                             )}
-                            {isMaintenance ? 'Start Work' : 'Approve'}
+                            <span>{isMaintenance ? 'Start Work' : 'Approve'}</span>
                           </button>
                           <button
                             onClick={() => {
@@ -874,14 +922,14 @@ export default function Dashboard() {
                               }
                             }}
                             disabled={!!inProgress}
-                            className="border border-red-500/30 text-red-500 hover:bg-red-500/10 disabled:opacity-50 font-medium px-3.5 py-2 rounded-lg text-xs transition-colors cursor-pointer"
+                            className="border border-red-500/30 text-red-500 hover:bg-red-500/10 disabled:opacity-50 font-medium px-3.5 py-2 rounded-lg text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             {inProgress === 'REJECTED' ? (
-                              <span className="animate-spin text-xs">⟳</span>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <span>✕</span>
+                              <X className="w-3.5 h-3.5" />
                             )}
-                            {isMaintenance ? 'Dismiss' : 'Reject'}
+                            <span>{isMaintenance ? 'Dismiss' : 'Reject'}</span>
                           </button>
                         </>
                       )}
@@ -1013,10 +1061,13 @@ export default function Dashboard() {
             </div>
           ) : !stats?.recentOrders?.length ? (
             <div className="p-12 flex flex-col items-center justify-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-[var(--surface)] flex items-center justify-center text-xl opacity-40">▦</div>
+              <div className="w-12 h-12 rounded-xl bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[var(--muted)]">
+                <Package className="w-6 h-6" />
+              </div>
               <p className="text-sm text-[var(--muted)]">No orders yet. Create your first order to get started.</p>
-              <Link href="/admin/orders?create=1" className="text-xs font-medium text-[var(--accent)] hover:underline">
-                Create Order →
+              <Link href="/admin/orders?create=1" className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline">
+                <span>Create Order</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           ) : (
@@ -1033,7 +1084,6 @@ export default function Dashboard() {
                 {stats.recentOrders.map((order: RecentOrder, i: number) => {
                   const isFocused = focusedRowIndex === i;
                   const route = getRouteSummary(order);
-                  const s = STATUS_STYLES[order.status] || STATUS_STYLES.PENDING;
                   return (
                     <tr
                       key={order.id}
@@ -1062,9 +1112,7 @@ export default function Dashboard() {
                         <span className="text-sm text-[var(--muted)]">{route.pickup} → {route.dropoff}</span>
                       </td>
                       <td className="px-5 py-3">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${s.bg} ${s.color}`}>
-                          {order.status?.replace('_', ' ')}
-                        </span>
+                        <StatusBadge status={order.status} />
                       </td>
                     </tr>
                   );
@@ -1086,16 +1134,12 @@ export default function Dashboard() {
                   href={previewReceiptUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs text-[var(--accent)] hover:underline font-medium"
+                  className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline font-medium"
                 >
-                  Open Original ↗
+                  <span>Open Original</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
                 </a>
-                <button
-                  onClick={() => setPreviewReceiptUrl(null)}
-                  className="p-1 rounded text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors"
-                >
-                  ✕
-                </button>
+                <CloseButton onClick={() => setPreviewReceiptUrl(null)} />
               </div>
             </div>
             <div className="p-4 flex items-center justify-center max-h-[75vh] overflow-auto">

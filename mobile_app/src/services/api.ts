@@ -1,46 +1,235 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-// Default production backend host (Vercel)
 const DEFAULT_HOST = 'https://mmtlogistics.vercel.app';
 
 const TOKEN_KEY = 'driver_auth_token';
 const SERVER_URL_KEY = 'driver_server_url';
+const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+const MAX_CACHED_RESPONSES = 50;
+
+export interface DriverUserResponse {
+  id: string;
+  email: string;
+  role: string;
+  driverId?: string;
+}
+
+export interface LoginResponse {
+  token?: string;
+  user?: DriverUserResponse;
+}
+
+export interface DriverDocumentItem {
+  id: string;
+  docType?: string;
+  documentType?: string;
+  title: string;
+  fileUrl?: string | null;
+  referenceNo?: string | null;
+  issueDate?: string | null;
+  expiryDate?: string | null;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface DriverProfileResponse {
+  user?: DriverUserResponse;
+  driver?: {
+    id: string;
+    employeeId: string;
+    firstName: string;
+    lastName: string;
+    phone: string;
+    status: string;
+    monthlyAllowance?: number | null;
+    salary?: number | null;
+    primaryVehicle?: {
+      id: string;
+      licensePlate: string;
+      make: string;
+      model: string;
+      year?: number | null;
+      currentOdometerKm?: number | null;
+      vehicleType?: string | null;
+      fleetNumber?: string | null;
+      status?: string | null;
+      vehicleDocuments?: DriverDocumentItem[];
+    } | null;
+  };
+}
+
+export interface DriverDocumentsResponse {
+  driverDocuments?: DriverDocumentItem[];
+  identityOverview?: {
+    iqamaNumber?: string | null;
+    iqamaExpiryDate?: string | null;
+    nationalIdNumber?: string | null;
+    licenseNumber?: string | null;
+    licenseType?: string | null;
+    licenseExpiryDate?: string | null;
+    tgaCardNumber?: string | null;
+    tgaCardExpiry?: string | null;
+    medicalCertExpiry?: string | null;
+    medicalCertificateUrl?: string | null;
+    medicalFitness?: string | null;
+  } | null;
+  vehicle?: {
+    id: string;
+    licensePlate: string;
+    make: string;
+    model: string;
+    year?: number;
+    istimaraExpiry?: string | null;
+    vehicleDocuments?: DriverDocumentItem[];
+  } | null;
+}
+
+export interface DriverVehicleResponse {
+  hasAssignedVehicle?: boolean;
+  vehicle?: {
+    id: string;
+    fleetNumber: string;
+    make: string;
+    model: string;
+    year?: number | null;
+    color?: string | null;
+    vehicleType: string;
+    status: string;
+    photoUrl?: string | null;
+    licensePlate: string;
+    currentOdometerKm: number;
+    lastOdometerUpdate?: string | null;
+    fuelType?: string;
+    tankCapacityLiters?: number | null;
+    transmissionType?: string | null;
+    capacity?: number | null;
+    istimaraExpiry?: string | null;
+    nextMvpiDate?: string | null;
+    mvpiResult?: string | null;
+    insuranceExpiryDate?: string | null;
+    insuranceProvider?: string | null;
+    tgaOperationCardExpiry?: string | null;
+    nextServiceDueKm?: number | null;
+    nextServiceDueDate?: string | null;
+    oilChangeKm?: number | null;
+    tireChangeKm?: number | null;
+  } | null;
+  health?: {
+    kmUntilService: number | null;
+    daysUntilService: number | null;
+    isServiceDue: boolean;
+    isIstimaraExpiring: boolean;
+    isMvpiExpiring: boolean;
+    activeMaintenanceCount: number;
+    lastInspectionDate?: string | null;
+    lastInspectionResult?: string | null;
+  } | null;
+  maintenanceRecords?: {
+    id: string;
+    type: string;
+    status: string;
+    title: string;
+    description?: string | null;
+    scheduledDate?: string | null;
+    completedDate?: string | null;
+    odometerAtService?: number | null;
+    totalCostSar?: number | null;
+    vendor?: string | null;
+    partsReplaced?: string | null;
+    notes?: string | null;
+    createdAt: string;
+  }[];
+  inspections?: {
+    id: string;
+    inspectionType: string;
+    inspectedBy?: string | null;
+    date: string;
+    overallResult: string;
+    failReasons?: string | null;
+    odometerKm?: number | null;
+    notes?: string | null;
+  }[];
+}
+
+export interface DriverLeavesResponse {
+  leaves?: {
+    id: string;
+    startDate: string;
+    endDate: string;
+    reason: string;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    createdAt: string;
+  }[];
+  leaveBalance?: {
+    allowance: number;
+    approvedDays: number;
+    pendingDays: number;
+    remaining: number;
+    year: number;
+  } | null;
+}
+
+export interface DriverJobsResponse {
+  orders?: Record<string, unknown>[];
+}
+
+export interface DriverExpensesResponse {
+  expenses?: Record<string, unknown>[];
+}
+
+function isValidRemoteUrl(url: string | null): url is string {
+  return Boolean(url && !url.includes('localhost') && !url.includes('10.0.2.2'));
+}
 
 class ApiService {
   private baseUrl: string = DEFAULT_HOST;
   private token: string | null = null;
+  private inFlightGetRequests = new Map<string, Promise<unknown>>();
+  private cachedGetResponses = new Map<string, { etag: string; data: unknown }>();
+  private timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS;
+
+  clearResponseCache() {
+    this.cachedGetResponses.clear();
+  }
+
+  setRequestTimeoutMs(timeoutMs: number) {
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      this.timeoutMs = timeoutMs;
+    }
+  }
+
+  getRequestTimeoutMs(): number {
+    return this.timeoutMs;
+  }
 
   async init() {
     try {
       if (Platform.OS !== 'web') {
-        const savedUrl = await SecureStore.getItemAsync(SERVER_URL_KEY);
-        if (savedUrl && !savedUrl.includes('localhost') && !savedUrl.includes('10.0.2.2')) {
-          this.baseUrl = savedUrl;
-        } else {
-          this.baseUrl = DEFAULT_HOST;
+        const [savedUrl, savedToken] = await Promise.all([
+          SecureStore.getItemAsync(SERVER_URL_KEY),
+          SecureStore.getItemAsync(TOKEN_KEY),
+        ]);
+        this.baseUrl = isValidRemoteUrl(savedUrl) ? savedUrl : DEFAULT_HOST;
+        if (savedToken) {
+          this.token = savedToken;
         }
-
-        const savedToken = await SecureStore.getItemAsync(TOKEN_KEY);
-        if (savedToken) this.token = savedToken;
       } else {
         const savedUrl = localStorage.getItem(SERVER_URL_KEY);
-        if (savedUrl && !savedUrl.includes('localhost') && !savedUrl.includes('10.0.2.2')) {
-          this.baseUrl = savedUrl;
-        } else {
-          this.baseUrl = DEFAULT_HOST;
-        }
-
         const savedToken = localStorage.getItem(TOKEN_KEY);
-        if (savedToken) this.token = savedToken;
+        this.baseUrl = isValidRemoteUrl(savedUrl) ? savedUrl : DEFAULT_HOST;
+        if (savedToken) {
+          this.token = savedToken;
+        }
       }
     } catch {
-      // Ignore initial load failure
+      this.baseUrl = DEFAULT_HOST;
     }
   }
 
   async setServerUrl(url: string) {
     this.baseUrl = url.replace(/\/$/, '');
+    this.cachedGetResponses.clear();
     if (Platform.OS !== 'web') {
       await SecureStore.setItemAsync(SERVER_URL_KEY, this.baseUrl);
     } else {
@@ -54,6 +243,8 @@ class ApiService {
 
   async setToken(token: string | null) {
     this.token = token;
+    this.inFlightGetRequests.clear();
+    this.cachedGetResponses.clear();
     if (Platform.OS !== 'web') {
       if (token) {
         await SecureStore.setItemAsync(TOKEN_KEY, token);
@@ -77,35 +268,96 @@ class ApiService {
     return !!this.token;
   }
 
-  private async request<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const url = `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+  private storeCachedResponse(cacheKey: string, etag: string, data: unknown) {
+    if (this.cachedGetResponses.has(cacheKey)) {
+      this.cachedGetResponses.delete(cacheKey);
+    }
+    while (this.cachedGetResponses.size >= MAX_CACHED_RESPONSES) {
+      const oldestKey = this.cachedGetResponses.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.cachedGetResponses.delete(oldestKey);
+    }
+    this.cachedGetResponses.set(cacheKey, { etag, data });
+  }
+
+  private async executeRequest<T>(url: string, options: RequestInit, cacheKey?: string): Promise<T> {
+    const cachedEntry = cacheKey ? this.cachedGetResponses.get(cacheKey) : undefined;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      ...(options.headers as Record<string, string> || {}),
+      ...(cachedEntry ? { 'If-None-Match': cachedEntry.etag } : {}),
+      ...((options.headers as Record<string, string>) || {}),
     };
 
     if (this.token) {
       headers['Authorization'] = `Bearer ${this.token}`;
     }
 
-    const response = await fetch(url, {
-      ...options,
-      headers,
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
 
-    const data = await response.json().catch(() => ({}));
+    try {
+      const response = await fetch(url, {
+        ...options,
+        headers,
+        signal: options.signal ?? controller.signal,
+      });
 
-    if (!response.ok) {
-      throw new Error(data.error || data.message || `Request failed with status ${response.status}`);
+      if (response.status === 304 && cachedEntry) {
+        return cachedEntry.data as T;
+      }
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(data.error || data.message || `Request failed with status ${response.status}`);
+      }
+
+      const responseEtag = response.headers?.get('etag');
+      if (cacheKey && responseEtag) {
+        this.storeCachedResponse(cacheKey, responseEtag, data);
+      }
+
+      return data as T;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error('Request timed out. Check your connection and try again.');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
     }
-
-    return data;
   }
 
-  // ── Auth ──────────────────────────────────────────────
-  async login(email: string, password: string) {
-    const res = await this.request('/api/auth/login', {
+  private async request<T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const url = `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    const method = (options.method || 'GET').toUpperCase();
+
+    if (method === 'GET' && !options.signal) {
+      const cacheKey = `${this.token || 'anon'}:${url}`;
+      const existingRequest = this.inFlightGetRequests.get(cacheKey);
+      if (existingRequest) {
+        return existingRequest as Promise<T>;
+      }
+
+      const pendingRequest = this.executeRequest<T>(url, options, cacheKey).finally(() => {
+        this.inFlightGetRequests.delete(cacheKey);
+      });
+      this.inFlightGetRequests.set(cacheKey, pendingRequest);
+      return pendingRequest;
+    }
+
+    if (method !== 'GET') {
+      this.cachedGetResponses.clear();
+    }
+
+    return this.executeRequest<T>(url, options);
+  }
+
+  async login(email: string, password: string): Promise<LoginResponse> {
+    const res = await this.request<LoginResponse>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
@@ -124,12 +376,10 @@ class ApiService {
     }
   }
 
-  // ── Driver Profile ────────────────────────────────────
-  async getProfile() {
-    return this.request('/api/driver/me');
+  async getProfile(): Promise<DriverProfileResponse> {
+    return this.request<DriverProfileResponse>('/api/driver/me');
   }
 
-  // ── GPS Location ──────────────────────────────────────
   async sendLocation(coords: { latitude: number; longitude: number; speed?: number | null; heading?: number | null }) {
     return this.request('/api/driver/location', {
       method: 'POST',
@@ -137,35 +387,36 @@ class ApiService {
     });
   }
 
-  // ── Jobs & Trips ──────────────────────────────────────
-  async getJobs(status?: string) {
+  async getJobs(status?: string): Promise<DriverJobsResponse> {
     const query = status ? `?status=${encodeURIComponent(status)}` : '';
-    return this.request(`/api/driver/jobs${query}`);
+    return this.request<DriverJobsResponse>(`/api/driver/jobs${query}`);
   }
 
-  async updateJobStatus(orderId: string, payload: {
-    status?: string;
-    notes?: string;
-    podStatus?: string;
-    receiver?: string;
-    actualPickup?: string;
-    actualDelivery?: string;
-    unloadingFinishedAt?: string;
-    attachmentReferences?: string;
-    completedLocationId?: string;
-    locationNotes?: string;
-    deliveryStatus?: string;
-    driverLatitude?: number;
-    driverLongitude?: number;
-    pickupDistanceMeters?: number;
-  }) {
+  async updateJobStatus(
+    orderId: string,
+    payload: {
+      status?: string;
+      notes?: string;
+      podStatus?: string;
+      receiver?: string;
+      actualPickup?: string;
+      actualDelivery?: string;
+      unloadingFinishedAt?: string;
+      attachmentReferences?: string;
+      completedLocationId?: string;
+      locationNotes?: string;
+      deliveryStatus?: string;
+      driverLatitude?: number;
+      driverLongitude?: number;
+      pickupDistanceMeters?: number;
+    }
+  ) {
     return this.request(`/api/driver/jobs/${orderId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
   }
 
-  // ── File & Proof Upload ───────────────────────────────
   async uploadFile(fileUri: string, fileName?: string, mimeType?: string) {
     const formData = new FormData();
     const name = fileName || fileUri.split('/').pop() || 'proof.jpg';
@@ -176,12 +427,11 @@ class ApiService {
       const blob = await response.blob();
       formData.append('file', blob, name);
     } else {
-      // @ts-ignore - React Native FormData accepts uri, name, and type
       formData.append('file', {
         uri: Platform.OS === 'ios' ? fileUri.replace('file://', '') : fileUri,
         name,
         type,
-      });
+      } as unknown as Blob);
     }
 
     const headers: Record<string, string> = {};
@@ -189,29 +439,40 @@ class ApiService {
       headers['Authorization'] = `Bearer ${this.token}`;
     }
 
-    const url = `${this.baseUrl}/api/upload`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to upload proof image');
+    try {
+      const url = `${this.baseUrl}/api/upload`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: formData,
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Failed to upload proof image');
+      }
+
+      return res.json();
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error('Upload timed out. Check your connection and try again.');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
     }
-
-    return res.json();
   }
 
-  // ── Allowance & Earnings ──────────────────────────────
   async getAllowance() {
     return this.request('/api/driver/allowance');
   }
 
-  // ── Expenses ──────────────────────────────────────────
-  async getExpenses() {
-    return this.request('/api/driver/expenses');
+  async getExpenses(): Promise<DriverExpensesResponse> {
+    return this.request<DriverExpensesResponse>('/api/driver/expenses');
   }
 
   async createExpense(payload: {
@@ -231,9 +492,8 @@ class ApiService {
     });
   }
 
-  // ── Documents ─────────────────────────────────────────
-  async getDocuments() {
-    return this.request('/api/driver/documents');
+  async getDocuments(): Promise<DriverDocumentsResponse> {
+    return this.request<DriverDocumentsResponse>('/api/driver/documents');
   }
 
   async uploadDocument(payload: {
@@ -252,9 +512,8 @@ class ApiService {
     });
   }
 
-  // ── Leaves ────────────────────────────────────────────
-  async getLeaves() {
-    return this.request('/api/driver/leave');
+  async getLeaves(): Promise<DriverLeavesResponse> {
+    return this.request<DriverLeavesResponse>('/api/driver/leave');
   }
 
   async getScheduleAndLeaves() {
@@ -265,6 +524,46 @@ class ApiService {
     return this.request('/api/driver/leave', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  }
+
+  async getAssignedVehicle(): Promise<DriverVehicleResponse> {
+    return this.request<DriverVehicleResponse>('/api/driver/vehicle');
+  }
+
+  async reportVehicleMaintenance(payload: {
+    title: string;
+    description?: string;
+    type?: string;
+    category?: string;
+    severity?: string;
+    odometerAtService?: number;
+    photoUrl?: string;
+  }) {
+    return this.request('/api/driver/vehicle/maintenance', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async submitVehicleInspection(payload: {
+    inspectionType: 'PRE_TRIP' | 'POST_TRIP';
+    checklist: Record<string, 'PASS' | 'WARN' | 'FAIL'>;
+    overallResult: 'PASS' | 'WARN' | 'FAIL';
+    failReasons?: string;
+    odometerKm?: number;
+    notes?: string;
+  }) {
+    return this.request('/api/driver/vehicle/inspection', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateVehicleOdometer(odometerKm: number) {
+    return this.request('/api/driver/vehicle/odometer', {
+      method: 'PATCH',
+      body: JSON.stringify({ odometerKm }),
     });
   }
 }

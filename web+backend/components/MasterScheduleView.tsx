@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 type MasterScheduleViewProps = {
   drivers: any[];
@@ -58,21 +59,23 @@ export default function MasterScheduleView({ drivers }: MasterScheduleViewProps)
         <div className="flex items-center gap-2">
           <button 
             onClick={() => shiftWindow(-7)}
-            className="px-3 py-1.5 border border-[var(--border)] bg-[var(--background)] rounded-md hover:bg-[var(--surface)] text-sm font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border)] bg-[var(--background)] rounded-lg hover:bg-[var(--surface)] text-sm font-medium transition-colors"
           >
-            ← Prev 7 Days
+            <ChevronLeft className="w-4 h-4" />
+            <span>Prev 7 Days</span>
           </button>
           <button 
             onClick={jumpToToday}
-            className="px-3 py-1.5 border border-[var(--border)] bg-[var(--background)] rounded-md hover:bg-[var(--surface)] text-sm font-medium transition-colors"
+            className="px-3 py-1.5 border border-[var(--border)] bg-[var(--background)] rounded-lg hover:bg-[var(--surface)] text-sm font-medium transition-colors"
           >
             Today
           </button>
           <button 
             onClick={() => shiftWindow(7)}
-            className="px-3 py-1.5 border border-[var(--border)] bg-[var(--background)] rounded-md hover:bg-[var(--surface)] text-sm font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border)] bg-[var(--background)] rounded-lg hover:bg-[var(--surface)] text-sm font-medium transition-colors"
           >
-            Next 7 Days →
+            <span>Next 7 Days</span>
+            <ChevronRight className="w-4 h-4" />
           </button>
         </div>
       </div>

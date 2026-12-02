@@ -1,16 +1,26 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
+import { CACHE_TAG_CATEGORIES, CACHE_TAG_VEHICLES, invalidateApiCacheTags } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 // GET /api/vehicles/categories — list all vehicle categories
 export async function GET(request: Request) {
   const authError = await authenticate(request);
   if (authError) return authError;
   try {
-    const categories = await prisma.vehicleCategory.findMany({
-      orderBy: [{ sortOrder: 'asc' }, { isDefault: 'desc' }, { name: 'asc' }],
-    });
-    return NextResponse.json(categories);
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_CATEGORIES],
+        ttlSeconds: 120,
+        staleWhileRevalidateSeconds: 300,
+      },
+      async () =>
+        prisma.vehicleCategory.findMany({
+          orderBy: [{ sortOrder: 'asc' }, { isDefault: 'desc' }, { name: 'asc' }],
+        })
+    );
   } catch (error) {
     console.error('Category fetch error:', error);
     return NextResponse.json({ error: 'Failed to fetch categories' }, { status: 500 });
@@ -119,6 +129,7 @@ export async function POST(request: Request) {
         isActive: body.isActive !== false,
       },
     });
+    invalidateApiCacheTags([CACHE_TAG_CATEGORIES, CACHE_TAG_VEHICLES]);
     return NextResponse.json(category, { status: 201 });
   } catch (error) {
     console.error('Category create error:', error);

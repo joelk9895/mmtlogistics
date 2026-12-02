@@ -3,7 +3,21 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useKeyboard } from '@/components/KeyboardProvider';
-import { Building2, Phone, Mail, MapPin, CreditCard, FileText, Package, Search, Plus, X, ChevronRight, ChevronDown, Users, TrendingUp, AlertTriangle, Shield, Globe, Briefcase, BadgeCheck, UserPlus, Trash2, Link2, Unlink } from 'lucide-react';
+import { Building2, Phone, Mail, MapPin, CreditCard, FileText, Package, Search, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Users, TrendingUp, AlertTriangle, Shield, Globe, Briefcase, BadgeCheck, UserPlus, Trash2, Link2, Unlink } from 'lucide-react';
+import {
+  CloseButton,
+  EmptyState,
+  PageHeader,
+  Skeleton,
+  StatCard,
+} from '@/components/ui/AdminPrimitives';
+import {
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+  SHARED_INPUT_CLASS,
+  getStatusStyle,
+} from '@/lib/ui-styles';
+import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
 
 type ContactEntry = {
   name: string;
@@ -195,11 +209,16 @@ function Field({ label, required, hint, children }: { label: string; required?: 
   );
 }
 
-const inputClass = "w-full bg-[var(--input-bg)] border border-[var(--border)] rounded-md px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)]/40 outline-none focus:border-[var(--accent)] transition-colors";
+const inputClass = SHARED_INPUT_CLASS;
 
 function StatusBadge({ status }: { status: string }) {
-  const s = CUSTOMER_STATUS[status] || { label: status, color: 'text-[var(--muted)]', bg: 'bg-[var(--surface)]' };
-  return <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${s.color} ${s.bg}`}>{s.label}</span>;
+  const s = CUSTOMER_STATUS[status];
+  const fallback = getStatusStyle(status);
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${s?.color ?? fallback.textClass} ${s?.bg ?? fallback.backgroundClass}`}>
+      {s?.label ?? fallback.label}
+    </span>
+  );
 }
 
 function Toggle({ label, description, checked, onChange }: { label: string; description?: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -281,21 +300,36 @@ export default function CustomersPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedCustomer, isFormOpen]);
 
-  const fetchCustomers = async () => {
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
+
+  const fetchCustomers = async (signal?: AbortSignal) => {
     try {
       const params = new URLSearchParams();
-      if (searchQuery) params.set('search', searchQuery);
+      if (debouncedSearchQuery) params.set('search', debouncedSearchQuery);
       if (filterStatus) params.set('status', filterStatus);
       if (filterType) params.set('type', filterType);
-      const res = await fetch(`/api/customers?${params.toString()}`);
+      const res = await fetch(`/api/customers?${params.toString()}`, { signal });
       const data = await res.json();
       setCustomers(Array.isArray(data) ? data : []);
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
+    } catch (e) {
+      if (!isAbortError(e)) {
+        console.error(e);
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
+    }
   };
 
-  useEffect(() => { fetchCustomers(); }, []);
-  useEffect(() => { setLoading(true); fetchCustomers(); }, [searchQuery, filterStatus, filterType]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    fetchCustomers(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [debouncedSearchQuery, filterStatus, filterType]);
 
   const set = (key: string, value: any) => setFormData(prev => ({ ...prev, [key]: value ?? '' }));
 
@@ -441,70 +475,48 @@ export default function CustomersPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight mb-1">Customers</h1>
-          <p className="text-sm text-[var(--muted)]">
+      <PageHeader
+        title="Customers"
+        subtitle={
+          <>
             {customers.length} total · {activeCount} active
             {prospectCount > 0 && <span className="ml-1">· {prospectCount} prospects</span>}
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            if (isFormOpen) {
-              setIsFormOpen(false);
-              setEditingId(null);
-              setFormData({ ...initialForm });
-              setActiveTab('Company');
-            } else {
-              setIsFormOpen(true);
-            }
-          }}
-          data-action="create"
-          className={`text-sm font-medium px-4 py-2 rounded-md transition-colors duration-150 inline-flex items-center gap-2 ${
-            isFormOpen
-              ? 'bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--border)]'
-              : 'bg-[var(--foreground)] text-[var(--background)] hover:opacity-90'
-          }`}
-        >
-          <span>{isFormOpen ? 'Cancel' : '+ Add Customer'}</span>
-          <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--surface)] text-[10px] font-mono border border-[var(--border)] text-[var(--muted)]">N</kbd>
-        </button>
-      </div>
+          </>
+        }
+        actions={
+          <button
+            onClick={() => {
+              if (isFormOpen) {
+                setIsFormOpen(false);
+                setEditingId(null);
+                setFormData({ ...initialForm });
+                setActiveTab('Company');
+              } else {
+                setIsFormOpen(true);
+              }
+            }}
+            data-action="create"
+            className={isFormOpen ? SECONDARY_BUTTON_CLASS : PRIMARY_BUTTON_CLASS}
+          >
+            {isFormOpen ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            <span>{isFormOpen ? 'Cancel' : 'Add Customer'}</span>
+            <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono">N</kbd>
+          </button>
+        }
+      />
 
-      {/* Stats Row */}
       {!isFormOpen && customers.length > 0 && (
-        <div className="grid grid-cols-4 gap-4 mb-6">
-          <div className="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <Users className="w-4 h-4 text-[var(--muted)]" />
-              <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">Active</span>
-            </div>
-            <p className="text-xl font-bold tabular-nums">{activeCount}</p>
-          </div>
-          <div className="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <TrendingUp className="w-4 h-4 text-[var(--muted)]" />
-              <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">Prospects</span>
-            </div>
-            <p className="text-xl font-bold tabular-nums">{prospectCount}</p>
-          </div>
-          <div className="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <CreditCard className="w-4 h-4 text-[var(--muted)]" />
-              <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">Total Credit</span>
-            </div>
-            <p className="text-xl font-bold tabular-nums">{formatCurrency(totalCredit)}</p>
-          </div>
-          <div className="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <AlertTriangle className="w-4 h-4 text-[var(--muted)]" />
-              <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">Expiring</span>
-            </div>
-            <p className={`text-xl font-bold tabular-nums ${expiringContracts > 0 ? 'text-amber-400' : ''}`}>{expiringContracts}</p>
-            <p className="text-xs text-[var(--muted)] mt-0.5">contracts</p>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <StatCard icon={<Users className="w-4 h-4" />} label="Active" value={String(activeCount)} />
+          <StatCard icon={<TrendingUp className="w-4 h-4" />} label="Prospects" value={String(prospectCount)} />
+          <StatCard icon={<CreditCard className="w-4 h-4" />} label="Total Credit" value={formatCurrency(totalCredit)} />
+          <StatCard
+            icon={<AlertTriangle className="w-4 h-4" />}
+            label="Expiring"
+            value={String(expiringContracts)}
+            valueClassName={expiringContracts > 0 ? 'text-amber-500' : undefined}
+            sub="contracts"
+          />
         </div>
       )}
 
@@ -1079,20 +1091,22 @@ export default function CustomersPage() {
                   </button>
                 )}
                 {activeTab !== TABS[0] && (
-                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) - 1])} className="text-sm text-[var(--muted)] hover:text-[var(--foreground)] transition-colors">
-                    ← Previous
+                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) - 1])} className="inline-flex items-center gap-1 text-sm text-[var(--muted)] hover:text-[var(--foreground)] transition-colors px-3 py-2 rounded-lg">
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Previous</span>
                   </button>
                 )}
                 {activeTab !== TABS[TABS.length - 1] ? (
-                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) + 1])} className="text-sm font-medium px-4 py-2 rounded-md bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--border)] transition-colors">
-                    Next →
+                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) + 1])} className={SECONDARY_BUTTON_CLASS}>
+                    <span>Next</span>
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 ) : (
                   <button
                     type="submit"
                     data-action="submit"
                     disabled={submitting}
-                    className="text-sm font-medium px-5 py-2 rounded-md bg-[var(--foreground)] text-[var(--background)] hover:opacity-90 transition-colors disabled:opacity-50 inline-flex items-center gap-2"
+                    className={PRIMARY_BUTTON_CLASS}
                   >
                     <span>{submitting ? 'Saving...' : editingId ? 'Update Customer' : 'Create Customer'}</span>
                     <kbd className="px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono">⌘↵</kbd>
@@ -1146,9 +1160,41 @@ export default function CustomersPage() {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7} className="px-4 py-16 text-center text-sm text-[var(--muted)]">Loading customers...</td></tr>
+                Array.from({ length: 4 }).map((_, index) => (
+                  <tr key={index} className="border-b border-[var(--border)] last:border-0">
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center gap-3">
+                        <Skeleton className="w-9 h-9 rounded-lg" />
+                        <div className="space-y-1.5">
+                          <Skeleton className="h-4 w-40" />
+                          <Skeleton className="h-3 w-24" />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-32" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-20" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-5 w-16" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-16" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-8 ml-auto" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-7 w-24 ml-auto" /></td>
+                  </tr>
+                ))
               ) : customers.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-16 text-center text-sm text-[var(--muted)]">No customers found. Click &quot;+ Add Customer&quot; to create one.</td></tr>
+                <tr>
+                  <td colSpan={7} className="p-6">
+                    <EmptyState
+                      icon={<Building2 className="w-5 h-5" />}
+                      title="No customers found"
+                      description="Add corporate, government, or SME shipping accounts to start creating orders."
+                      action={
+                        <button type="button" onClick={() => setIsFormOpen(true)} className={PRIMARY_BUTTON_CLASS}>
+                          <Plus className="w-4 h-4" />
+                          <span>Add Customer</span>
+                        </button>
+                      }
+                    />
+                  </td>
+                </tr>
               ) : (
                 customers.map((c, i) => {
                   const isFocused = focusedRowIndex === i;
@@ -1290,7 +1336,7 @@ export default function CustomersPage() {
                   <Package className="w-3.5 h-3.5" /> Orders ({selectedCustomer._count?.orders || 0})
                 </Link>
                 <button onClick={() => { handleEdit(selectedCustomer); }} className="text-xs text-[var(--accent)] font-medium hover:opacity-80 transition-opacity border border-[var(--border)] px-3 py-1.5 rounded-lg">Edit</button>
-                <button data-action="close" aria-label="Close" onClick={() => setSelectedCustomer(null)} className="text-[var(--muted)] hover:text-[var(--foreground)] transition-colors text-lg ml-1">✕</button>
+                <CloseButton onClick={() => setSelectedCustomer(null)} className="ml-1" />
               </div>
             </div>
 

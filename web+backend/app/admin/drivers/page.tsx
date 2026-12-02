@@ -2,9 +2,33 @@
 
 import { useState, useEffect, Fragment } from 'react';
 import Link from 'next/link';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Download,
+  IdCard,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
 import { useKeyboard } from '@/components/KeyboardProvider';
 import DriverCalendar from '@/components/DriverCalendar';
 import MasterScheduleView from '@/components/MasterScheduleView';
+import {
+  CloseButton,
+  EmptyState,
+  PageHeader,
+  Skeleton,
+} from '@/components/ui/AdminPrimitives';
+import {
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+  SHARED_INPUT_CLASS,
+  SHARED_SELECT_CLASS,
+} from '@/lib/ui-styles';
 
 // ── Types ──
 const TABS = ['Personal', 'Residency & Passport', 'Contact', 'Employment', 'License & TGA', 'Medical', 'Compliance'] as const;
@@ -57,8 +81,8 @@ function Field({ label, required, children }: { label: string; required?: boolea
   );
 }
 
-const inputClass = "w-full bg-[var(--input-bg)] border border-[var(--border)] rounded-md px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)]/40 outline-none focus:border-[var(--accent)] transition-colors";
-const selectClass = inputClass;
+const inputClass = SHARED_INPUT_CLASS;
+const selectClass = SHARED_SELECT_CLASS;
 
 // ── Detail Modal ──
 function DriverDetail({ driver, onClose, onEdit }: { driver: any; onClose: () => void; onEdit: () => void }) {
@@ -161,7 +185,8 @@ function DriverDetail({ driver, onClose, onEdit }: { driver: any; onClose: () =>
               href={`/admin/orders?create=1&driverId=${driver.id}`}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--foreground)] text-[var(--background)] hover:opacity-90 transition-opacity"
             >
-              + Assign Order
+              <Plus className="w-3.5 h-3.5" />
+              <span>Assign Order</span>
             </Link>
             <Link
               href={`/admin/orders?driverId=${driver.id}`}
@@ -171,7 +196,7 @@ function DriverDetail({ driver, onClose, onEdit }: { driver: any; onClose: () =>
             </Link>
             <span className={`text-xs font-medium uppercase tracking-wider px-2 py-1 rounded bg-[var(--surface)] border border-[var(--border)] ${STATUS_COLORS[driver.status] || ''}`}>{driver.status?.replace('_', ' ')}</span>
             <button onClick={onEdit} className="text-[var(--accent)] hover:opacity-80 transition-opacity text-xs font-medium border border-[var(--border)] px-3 py-1.5 rounded-lg">Edit</button>
-            <button data-action="close" aria-label="Close" onClick={onClose} className="text-[var(--muted)] hover:text-[var(--foreground)] transition-colors text-lg ml-1">✕</button>
+            <CloseButton onClick={onClose} className="ml-1" />
           </div>
         </div>
 
@@ -686,52 +711,51 @@ export default function DriversPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight mb-1">Drivers</h1>
-          <p className="text-sm text-[var(--muted)]">{drivers.length} registered driver{drivers.length !== 1 ? 's' : ''}</p>
-        </div>
-        <div className="flex items-center gap-3">
-          {!isFormOpen && (
-            <div className="flex bg-[var(--surface)] p-1 rounded-md border border-[var(--border)]">
-              <button
-                onClick={() => setViewMode('list')}
-                className={`px-3 py-1.5 text-xs font-medium rounded ${viewMode === 'list' ? 'bg-[var(--background)] shadow-sm' : 'text-[var(--muted)] hover:text-[var(--foreground)]'}`}
-              >
-                List View
-              </button>
-              <button
-                onClick={() => setViewMode('schedule')}
-                className={`px-3 py-1.5 text-xs font-medium rounded ${viewMode === 'schedule' ? 'bg-[var(--background)] shadow-sm' : 'text-[var(--muted)] hover:text-[var(--foreground)]'}`}
-              >
-                Schedule View
-              </button>
-            </div>
-          )}
-          <button
-            onClick={() => {
-              if (isFormOpen) {
-                setIsFormOpen(false);
-                setEditingDriverId(null);
-                setFormData({ ...initialForm });
-              } else {
-                setIsFormOpen(true);
-                setActiveTab('Personal');
-                setError('');
-                setEditingDriverId(null);
-                setFormData({ ...initialForm });
-              }
-            }}
-            data-action="create"
-            className={`text-sm font-medium px-4 py-2 rounded-md transition-colors duration-150 inline-flex items-center gap-2 ${isFormOpen ? 'bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--border)]' : 'bg-[var(--foreground)] text-[var(--background)] hover:opacity-90'
-              }`}
-          >
-            <span>{isFormOpen ? 'Cancel' : 'Add Driver'}</span>
-            <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--surface)] text-[10px] font-mono border border-[var(--border)] text-[var(--muted)]">N</kbd>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Drivers"
+        subtitle={`${drivers.length} registered driver${drivers.length !== 1 ? 's' : ''}`}
+        actions={
+          <>
+            {!isFormOpen && (
+              <div className="flex bg-[var(--surface)] p-1 rounded-lg border border-[var(--border)]">
+                <button
+                  onClick={() => setViewMode('list')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md ${viewMode === 'list' ? 'bg-[var(--background)] shadow-sm' : 'text-[var(--muted)] hover:text-[var(--foreground)]'}`}
+                >
+                  List View
+                </button>
+                <button
+                  onClick={() => setViewMode('schedule')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md ${viewMode === 'schedule' ? 'bg-[var(--background)] shadow-sm' : 'text-[var(--muted)] hover:text-[var(--foreground)]'}`}
+                >
+                  Schedule View
+                </button>
+              </div>
+            )}
+            <button
+              onClick={() => {
+                if (isFormOpen) {
+                  setIsFormOpen(false);
+                  setEditingDriverId(null);
+                  setFormData({ ...initialForm });
+                } else {
+                  setIsFormOpen(true);
+                  setActiveTab('Personal');
+                  setError('');
+                  setEditingDriverId(null);
+                  setFormData({ ...initialForm });
+                }
+              }}
+              data-action="create"
+              className={isFormOpen ? SECONDARY_BUTTON_CLASS : PRIMARY_BUTTON_CLASS}
+            >
+              {isFormOpen ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>{isFormOpen ? 'Cancel' : 'Add Driver'}</span>
+              <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono">N</kbd>
+            </button>
+          </>
+        }
+      />
 
       {/* ── Stats & Filters ── */}
       {!isFormOpen && viewMode === 'list' && (
@@ -767,10 +791,14 @@ export default function DriversPage() {
                 onClick={() => setAlertsExpanded(!alertsExpanded)}
                 className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-[var(--destructive)]/10 transition-colors"
               >
-                <span className="text-xs font-semibold text-[var(--destructive)] uppercase tracking-wider">
-                  ⚠ {complianceAlertDrivers.length} driver{complianceAlertDrivers.length !== 1 ? 's' : ''} with compliance issues
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--destructive)] uppercase tracking-wider">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{complianceAlertDrivers.length} driver{complianceAlertDrivers.length !== 1 ? 's' : ''} with compliance issues</span>
                 </span>
-                <span className="text-[var(--muted)] text-xs">{alertsExpanded ? '▲ Collapse' : '▼ Expand'}</span>
+                <span className="inline-flex items-center gap-1 text-[var(--muted)] text-xs">
+                  <span>{alertsExpanded ? 'Collapse' : 'Expand'}</span>
+                  {alertsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </span>
               </button>
               {alertsExpanded && (
                 <div className="border-t border-[var(--destructive)]/10 px-4 py-2 space-y-1.5 max-h-48 overflow-y-auto">
@@ -798,18 +826,19 @@ export default function DriversPage() {
           {/* Search, Filter, Export */}
           <div className="flex gap-3">
             <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted)]" />
               <input
                 data-search-input
                 type="text"
                 placeholder="Search by name, ID, Iqama, phone, nationality... (Press /)"
-                className="w-full bg-[var(--input-bg)] border border-[var(--border)] rounded-md pl-3 pr-8 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)]/40 outline-none focus:border-[var(--accent)] transition-colors"
+                className={`${SHARED_INPUT_CLASS} pl-9 pr-8`}
                 value={searchQuery}
                 onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
               />
               <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--surface)] text-[10px] font-mono border border-[var(--border)] text-[var(--muted)]">/</kbd>
             </div>
             <select
-              className="bg-[var(--input-bg)] border border-[var(--border)] rounded-md px-3 py-2 text-sm text-[var(--foreground)] outline-none focus:border-[var(--accent)] transition-colors"
+              className={`${SHARED_SELECT_CLASS} w-44`}
               value={statusFilter}
               onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
             >
@@ -822,9 +851,10 @@ export default function DriversPage() {
             </select>
             <button
               onClick={exportCSV}
-              className="px-4 py-2 text-sm font-medium border border-[var(--border)] rounded-md text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium border border-[var(--border)] rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors whitespace-nowrap"
             >
-              ↓ Export CSV
+              <Download className="w-4 h-4" />
+              <span>Export CSV</span>
             </button>
           </div>
         </div>
@@ -1263,22 +1293,24 @@ export default function DriversPage() {
             <div className="flex items-center justify-between pt-6 mt-6 border-t border-[var(--border)]">
               <div className="flex items-center gap-2">
                 {TABS.indexOf(activeTab) > 0 && (
-                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) - 1])} className="text-sm text-[var(--muted)] hover:text-[var(--foreground)] px-3 py-2 rounded-md hover:bg-[var(--surface)] transition-colors">
-                    ← Previous
+                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) - 1])} className="inline-flex items-center gap-1 text-sm text-[var(--muted)] hover:text-[var(--foreground)] px-3 py-2 rounded-lg hover:bg-[var(--surface)] transition-colors">
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Previous</span>
                   </button>
                 )}
               </div>
               <div className="flex items-center gap-3">
                 {TABS.indexOf(activeTab) < TABS.length - 1 ? (
-                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) + 1])} className="bg-[var(--foreground)] text-[var(--background)] text-sm font-medium px-4 py-2 rounded-md hover:opacity-90 transition-opacity">
-                    Next →
+                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) + 1])} className={SECONDARY_BUTTON_CLASS}>
+                    <span>Next</span>
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 ) : (
                   <button
                     type="submit"
                     data-action="submit"
                     disabled={submitting}
-                    className="bg-[var(--foreground)] text-[var(--background)] text-sm font-medium px-5 py-2 rounded-md hover:opacity-90 transition-opacity disabled:opacity-50 inline-flex items-center gap-2"
+                    className={PRIMARY_BUTTON_CLASS}
                   >
                     <span>{submitting ? 'Saving...' : editingDriverId ? 'Update Driver' : 'Create Driver'}</span>
                     <kbd className="px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono">⌘↵</kbd>
@@ -1312,9 +1344,39 @@ export default function DriversPage() {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={8} className="px-4 py-12 text-center text-sm text-[var(--muted)]">Loading...</td></tr>
+                Array.from({ length: 4 }).map((_, index) => (
+                  <tr key={index} className="border-b border-[var(--border)] last:border-0">
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-16" /></td>
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center gap-2.5">
+                        <Skeleton className="w-7 h-7 rounded-full" />
+                        <Skeleton className="h-4 w-32" />
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-24" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-20" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-16" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-20" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-16" /></td>
+                    <td className="px-4 py-3.5"><Skeleton className="h-4 w-14 mx-auto" /></td>
+                  </tr>
+                ))
               ) : paginatedDrivers.length === 0 ? (
-                <tr><td colSpan={8} className="px-4 py-12 text-center text-sm text-[var(--muted)]">{drivers.length === 0 ? 'No drivers registered. Click "Add Driver" to get started.' : 'No drivers match your search.'}</td></tr>
+                <tr>
+                  <td colSpan={8} className="p-6">
+                    <EmptyState
+                      icon={<IdCard className="w-5 h-5" />}
+                      title={drivers.length === 0 ? 'No drivers registered' : 'No matching drivers'}
+                      description={drivers.length === 0 ? 'Register your fleet drivers to track licenses, Iqama expiries, and trip assignments.' : 'Try adjusting your search query or status filter.'}
+                      action={drivers.length === 0 ? (
+                        <button type="button" onClick={() => setIsFormOpen(true)} className={PRIMARY_BUTTON_CLASS}>
+                          <Plus className="w-4 h-4" />
+                          <span>Add Driver</span>
+                        </button>
+                      ) : undefined}
+                    />
+                  </td>
+                </tr>
               ) : (
                 paginatedDrivers.map((driver, i) => {
                   const isFocused = focusedRowIndex === i;

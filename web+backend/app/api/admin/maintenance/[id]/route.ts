@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_MAINTENANCE,
+  CACHE_TAG_REQUESTS,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
 
 type MaintenanceType = 'PREVENTIVE' | 'CORRECTIVE' | 'EMERGENCY' | 'SCHEDULED' | 'OVERHAUL';
 type MaintenanceStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'OVERDUE';
@@ -176,6 +184,14 @@ export async function PUT(
       });
     }
 
+    invalidateApiCacheTags([
+      CACHE_TAG_MAINTENANCE,
+      CACHE_TAG_VEHICLES,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
+
     return NextResponse.json({ record });
   } catch (error) {
     console.error('Failed to update maintenance record:', error);
@@ -224,6 +240,14 @@ export async function DELETE(
         });
       }
     }
+
+    invalidateApiCacheTags([
+      CACHE_TAG_MAINTENANCE,
+      CACHE_TAG_VEHICLES,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
 
     return NextResponse.json({ success: true, message: 'Maintenance record deleted' });
   } catch (error) {

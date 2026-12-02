@@ -2,6 +2,15 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import { Prisma } from '@prisma/client';
+import {
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_MAINTENANCE,
+  CACHE_TAG_REQUESTS,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -11,11 +20,19 @@ export async function GET(request: Request, { params }: RouteParams) {
   if (authError) return authError;
   try {
     const { id } = await params;
-    const records = await prisma.maintenanceRecord.findMany({
-      where: { vehicleId: id },
-      orderBy: { createdAt: 'desc' },
-    });
-    return NextResponse.json(records);
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_VEHICLES, CACHE_TAG_MAINTENANCE],
+        ttlSeconds: 30,
+        staleWhileRevalidateSeconds: 60,
+      },
+      async () =>
+        prisma.maintenanceRecord.findMany({
+          where: { vehicleId: id },
+          orderBy: { createdAt: 'desc' },
+        })
+    );
   } catch (error) {
     console.error('Maintenance fetch error:', error);
     return NextResponse.json({ error: 'Failed to fetch maintenance records' }, { status: 500 });
@@ -61,6 +78,14 @@ export async function POST(request: Request, { params }: RouteParams) {
       if (body.nextServiceKm) updateData.nextServiceDueKm = parseFloat(body.nextServiceKm);
       await prisma.vehicle.update({ where: { id }, data: updateData });
     }
+
+    invalidateApiCacheTags([
+      CACHE_TAG_VEHICLES,
+      CACHE_TAG_MAINTENANCE,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
 
     return NextResponse.json(record, { status: 201 });
   } catch (error) {

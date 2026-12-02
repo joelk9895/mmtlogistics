@@ -7,9 +7,12 @@ import { useKeyboard } from '@/components/KeyboardProvider';
 import {
   Package, Truck, MapPin, Calendar, Search, Plus, X, FileText, Activity,
   Building2, ChevronDown, ChevronRight, Check, Trash2, ArrowUpDown,
-  Clock, User, CreditCard, AlertTriangle, Copy, ExternalLink, Pencil
+  Clock, User, CreditCard, AlertTriangle, Copy, ExternalLink, Pencil, Phone
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import { CloseButton, PageHeader, Skeleton } from '@/components/ui/AdminPrimitives';
+import { PRIMARY_BUTTON_CLASS, SHARED_INPUT_CLASS } from '@/lib/ui-styles';
+import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
 
 const MapDisplay = dynamic(() => import('@/components/MapDisplay'), {
   ssr: false,
@@ -51,10 +54,6 @@ const StatusBadge = ({ status }: { status: string }) => {
     </span>
   );
 };
-
-const Skeleton = ({ className = '' }: { className?: string }) => (
-  <div className={`skeleton ${className}`} />
-);
 
 const CollapsibleSection = ({ title, icon: Icon, children, defaultOpen = false }: any) => {
   const [open, setOpen] = useState(defaultOpen);
@@ -166,6 +165,130 @@ const CustomerSearch = ({ customers, value, onChange }: { customers: any[]; valu
   );
 };
 
+const VendorSearch = ({
+  vendors,
+  value,
+  onChange,
+}: {
+  vendors: any[];
+  value: string;
+  onChange: (id: string, vendor: any) => void;
+}) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selected = vendors.find((v) => v.id === value);
+  const filtered = query
+    ? vendors
+        .filter(
+          (v) =>
+            v.name?.toLowerCase().includes(query.toLowerCase()) ||
+            v.vendorCode?.toLowerCase().includes(query.toLowerCase()) ||
+            (v.city || '').toLowerCase().includes(query.toLowerCase()) ||
+            (v.contactPerson || '').toLowerCase().includes(query.toLowerCase())
+        )
+        .slice(0, 8)
+    : vendors.slice(0, 8);
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(!open);
+          setQuery('');
+          setTimeout(() => inputRef.current?.focus(), 50);
+        }}
+        className="w-full flex items-center gap-2 bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2.5 text-sm text-left hover:border-[var(--accent)]/50 transition-colors"
+      >
+        <Building2 className="w-4 h-4 text-[var(--muted)] shrink-0" />
+        {selected ? (
+          <div className="flex-1 min-w-0">
+            <span className="font-medium truncate block">{selected.name}</span>
+            <span className="text-[11px] text-[var(--muted)] truncate block">
+              {selected.vendorCode} · {selected.fleetSize ?? 0} trucks · {selected.city || 'Saudi Arabia'}
+            </span>
+          </div>
+        ) : (
+          <span className="text-[var(--muted)] flex-1">Select external fleet provider…</span>
+        )}
+        <ChevronDown className={`w-4 h-4 text-[var(--muted)] shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div className="absolute z-50 w-full mt-1.5 bg-[var(--background)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden animate-slide-down">
+          <div className="p-2 border-b border-[var(--border)]">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--muted)]" />
+              <input
+                ref={inputRef}
+                type="text"
+                placeholder="Search fleet providers by name, code, city…"
+                className="w-full bg-[var(--surface)] rounded-lg pl-8 pr-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[var(--accent)] placeholder:text-[var(--muted)]/50"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="max-h-64 overflow-y-auto">
+            {filtered.length === 0 ? (
+              <div className="px-4 py-6 text-center text-sm text-[var(--muted)]">No external providers found</div>
+            ) : (
+              filtered.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(v.id, v);
+                    setOpen(false);
+                    setQuery('');
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 hover:bg-[var(--surface)] transition-colors ${
+                    value === v.id ? 'bg-[var(--accent)]/5' : ''
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-xs font-bold text-[var(--muted)]">
+                    {v.vendorCode?.replace('VND-', '') || 'VP'}
+                  </div>
+                  <div className="flex-1 min-w-0 text-left">
+                    <p className="text-sm font-medium truncate">{v.name}</p>
+                    <p className="text-[11px] text-[var(--muted)] truncate">
+                      {v.vendorCode} · {v.city || 'KSA'} · {v.fleetSize ?? 0} trucks
+                      {v.vehicleTypesOffered ? ` · ${v.vehicleTypesOffered.split(',').slice(0, 2).join(', ')}` : ''}
+                    </p>
+                  </div>
+                  <div className="shrink-0 flex items-center gap-2">
+                    <span
+                      className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                        v.status === 'ACTIVE'
+                          ? 'bg-emerald-500/10 text-emerald-500'
+                          : 'bg-amber-500/10 text-amber-500'
+                      }`}
+                    >
+                      {v.status || 'ACTIVE'}
+                    </span>
+                    {value === v.id && <Check className="w-4 h-4 text-[var(--accent)]" />}
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 /* ─── Main Orders Page Content ─── */
 
 function OrdersPageContent() {
@@ -176,6 +299,7 @@ function OrdersPageContent() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
   const [vehicles, setVehicles] = useState<any[]>([]);
+  const [vendors, setVendors] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -183,6 +307,7 @@ function OrdersPageContent() {
   const [customerFilter, setCustomerFilter] = useState('');
   const [driverFilter, setDriverFilter] = useState('');
   const [vehicleFilter, setVehicleFilter] = useState('');
+  const [vendorFilter, setVendorFilter] = useState('');
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
 
   // Modals
@@ -264,7 +389,7 @@ function OrdersPageContent() {
     locations: [createInitialLocation('PICKUP'), createInitialLocation('DROPOFF')],
     cargoDescription: '', cargoType: 'GENERAL', weightKg: '', volumeCbm: '', pallets: '',
     totalAmount: '', costAmount: '', driverTa: '', tripCost: '', currency: 'SAR', paymentStatus: 'UNPAID',
-    serviceProvider: '', serviceProviderName: '', externalDriverName: '', externalVehicleNumber: '', externalVehicleType: '',
+    serviceProvider: '', vendorId: '', serviceProviderName: '', externalDriverName: '', externalVehicleNumber: '', externalVehicleType: '',
     deliveryStatus: '', podStatus: '', receiver: '', transitTime: '', deliveryDurationHours: '',
     actualPickup: '', actualDelivery: '', unloadingFinishedAt: '',
     waitingLabor: '', additionalComments: '', handledBy: '', confirmedBy: '', auditPro: '',
@@ -281,43 +406,85 @@ function OrdersPageContent() {
     { number: 4, label: 'Confirm', icon: Check },
   ];
 
-  const inputClass = "w-full bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 transition-all placeholder:text-[var(--muted)]/40";
+  const inputClass = SHARED_INPUT_CLASS;
 
   /* ─── Data Fetching ─── */
 
-  const fetchAll = useCallback(async () => {
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
+
+  const fetchReferenceData = useCallback(async () => {
+    try {
+      const [customersRes, driversRes, vehiclesRes, vendorsRes] = await Promise.all([
+        fetch('/api/customers'),
+        fetch('/api/drivers?view=summary'),
+        fetch('/api/vehicles'),
+        fetch('/api/vendors'),
+      ]);
+      const [customersData, driversData, vehiclesData, vendorsData] = await Promise.all([
+        customersRes.json(),
+        driversRes.json(),
+        vehiclesRes.json(),
+        vendorsRes.json(),
+      ]);
+      const asArray = (data: unknown) => (Array.isArray(data) ? data : []);
+      const resolvedVendors = Array.isArray(vendorsData)
+        ? vendorsData
+        : Array.isArray(vendorsData?.vendors)
+          ? vendorsData.vendors
+          : [];
+
+      setCustomers(asArray(customersData));
+      setDrivers(asArray(driversData));
+      setVehicles(asArray(vehiclesData));
+      setVendors(resolvedVendors);
+    } catch {
+      setLoadError('Unable to load reference data. Check your connection.');
+    }
+  }, []);
+
+  const fetchOrders = useCallback(async (signal?: AbortSignal) => {
     try {
       const params = new URLSearchParams();
-      if (searchQuery) params.set('search', searchQuery);
+      params.set('summary', 'true');
+      if (debouncedSearchQuery) params.set('search', debouncedSearchQuery);
       if (statusFilter) params.set('status', statusFilter);
       if (customerFilter) params.set('customerId', customerFilter);
       if (driverFilter) params.set('driverId', driverFilter);
       if (vehicleFilter) params.set('vehicleId', vehicleFilter);
+      if (vendorFilter) params.set('vendorId', vendorFilter);
 
-      const [ordersRes, customersRes, driversRes, vehiclesRes] = await Promise.all([
-        fetch('/api/orders?' + params.toString()),
-        fetch('/api/customers'), fetch('/api/drivers'), fetch('/api/vehicles')
-      ]);
-      const [ordersData, customersData, driversData, vehiclesData] = await Promise.all([
-        ordersRes.json(), customersRes.json(), driversRes.json(), vehiclesRes.json(),
-      ]);
-      const asArray = (data: unknown) => Array.isArray(data) ? data : [];
-
-      setOrders(asArray(ordersData));
-      setCustomers(asArray(customersData));
-      setDrivers(asArray(driversData));
-      setVehicles(asArray(vehiclesData));
-      setLoadError([ordersRes, customersRes, driversRes, vehiclesRes].every(r => r.ok)
-        ? '' : 'Some data could not be loaded.');
-    } catch {
-      setOrders([]); setCustomers([]); setDrivers([]); setVehicles([]);
+      const ordersRes = await fetch('/api/orders?' + params.toString(), { signal });
+      const ordersData = await ordersRes.json();
+      setOrders(Array.isArray(ordersData) ? ordersData : []);
+      setLoadError(ordersRes.ok ? '' : 'Some data could not be loaded.');
+    } catch (error) {
+      if (isAbortError(error)) {
+        return;
+      }
+      setOrders([]);
       setLoadError('Unable to load data. Check your connection.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  }, [searchQuery, statusFilter, customerFilter, driverFilter, vehicleFilter]);
+  }, [debouncedSearchQuery, statusFilter, customerFilter, driverFilter, vehicleFilter, vendorFilter]);
 
-  useEffect(() => { fetchAll(); }, [fetchAll]);
+  const fetchAll = useCallback(async () => {
+    await Promise.all([fetchOrders(), fetchReferenceData()]);
+  }, [fetchOrders, fetchReferenceData]);
+
+  useEffect(() => {
+    fetchReferenceData();
+  }, [fetchReferenceData]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchOrders(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [fetchOrders]);
 
   // Handle URL-driven actions: ?create=1 opens form, ?customerId / ?driverId / ?vehicleId prefill or filter, ?status=X filters, ?view=id opens detail
   useEffect(() => {
@@ -325,6 +492,7 @@ function OrdersPageContent() {
     const paramCustId = searchParams.get('customerId');
     const paramDriverId = searchParams.get('driverId');
     const paramVehicleId = searchParams.get('vehicleId');
+    const paramVendorId = searchParams.get('vendorId');
     const urlStatus = searchParams.get('status');
     const viewId = searchParams.get('view');
 
@@ -332,6 +500,7 @@ function OrdersPageContent() {
       setEditingOrderId(null);
       const targetCustomer = customers.find(c => c.id === paramCustId);
       const targetDriver = drivers.find(d => d.id === paramDriverId);
+      const targetVendor = vendors.find(v => v.id === paramVendorId);
 
       setFormData({
         ...initialForm,
@@ -345,7 +514,9 @@ function OrdersPageContent() {
           },
           createInitialLocation('DROPOFF'),
         ],
-        serviceProvider: (paramDriverId || paramVehicleId) ? 'COMPANY' : '',
+        serviceProvider: (paramDriverId || paramVehicleId) ? 'COMPANY' : (paramVendorId ? 'OUTSOURCE' : ''),
+        vendorId: paramVendorId || '',
+        serviceProviderName: targetVendor?.name || '',
         assignedDriverId: paramDriverId || '',
         assignedVehicleId: paramVehicleId || (targetDriver?.primaryVehicle?.id || ''),
       });
@@ -364,6 +535,9 @@ function OrdersPageContent() {
       if (paramVehicleId && paramVehicleId !== vehicleFilter) {
         setVehicleFilter(paramVehicleId);
       }
+      if (paramVendorId && paramVendorId !== vendorFilter) {
+        setVendorFilter(paramVendorId);
+      }
     }
 
     if (urlStatus && urlStatus !== statusFilter) {
@@ -374,11 +548,32 @@ function OrdersPageContent() {
       if (found) setSelectedOrder(found);
       router.replace('/admin/orders', { scroll: false });
     }
-  }, [searchParams, orders.length, customers.length, drivers.length]);
+  }, [searchParams, orders.length, customers.length, drivers.length, vendors.length]);
 
   /* ─── Form Handlers ─── */
 
-  const handleStartEdit = (order: any) => {
+  const loadFullOrder = async (order: any) => {
+    if (order && typeof order.attachmentReferences === 'string') {
+      return order;
+    }
+    try {
+      const response = await fetch(`/api/orders?id=${encodeURIComponent(order.id)}`);
+      if (response.ok) {
+        return await response.json();
+      }
+    } catch {
+    }
+    return order;
+  };
+
+  const handleOpenOrderDetail = async (order: any) => {
+    setSelectedOrder(order);
+    const fullOrder = await loadFullOrder(order);
+    setSelectedOrder((current: any) => (current?.id === fullOrder.id ? fullOrder : current));
+  };
+
+  const handleStartEdit = async (summaryOrder: any) => {
+    const order = await loadFullOrder(summaryOrder);
     setEditingOrderId(order.id);
     const hasLocations = Array.isArray(order.locations) && order.locations.length > 0;
     const locations = hasLocations
@@ -446,7 +641,8 @@ function OrdersPageContent() {
       currency: order.currency || 'SAR',
       paymentStatus: order.paymentStatus || 'UNPAID',
       serviceProvider: defaultServiceProvider,
-      serviceProviderName: order.serviceProviderName || '',
+      vendorId: order.vendorId || order.vendor?.id || '',
+      serviceProviderName: order.serviceProviderName || order.vendor?.name || '',
       externalDriverName: order.externalDriverName || '',
       externalVehicleNumber: order.externalVehicleNumber || '',
       externalVehicleType: order.externalVehicleType || '',
@@ -626,16 +822,17 @@ function OrdersPageContent() {
     setFormData(prev => ({
       ...prev, serviceProvider,
       ...(serviceProvider === 'COMPANY'
-        ? { serviceProviderName: '', externalDriverName: '', externalVehicleNumber: '', externalVehicleType: '' }
+        ? { vendorId: '', serviceProviderName: '', externalDriverName: '', externalVehicleNumber: '', externalVehicleType: '' }
         : serviceProvider === 'OUTSOURCE'
           ? { assignedDriverId: '', assignedVehicleId: '' }
-          : { serviceProviderName: '', externalDriverName: '', externalVehicleNumber: '', externalVehicleType: '', assignedDriverId: '', assignedVehicleId: '' }),
+          : { vendorId: '', serviceProviderName: '', externalDriverName: '', externalVehicleNumber: '', externalVehicleType: '', assignedDriverId: '', assignedVehicleId: '' }),
     }));
   };
 
   const selectedDriver = drivers.find(d => d.id === formData.assignedDriverId);
   const selectedVehicle = vehicles.find(v => v.id === formData.assignedVehicleId);
   const selectedCustomer = customers.find(c => c.id === formData.customerId);
+  const selectedVendor = vendors.find(v => v.id === formData.vendorId);
 
   // Auto-select primary vehicle when driver is selected
   const handleDriverSelect = (driverId: string) => {
@@ -676,21 +873,21 @@ function OrdersPageContent() {
 
   return (
     <div className="pb-20">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight mb-1">Orders & Dispatch</h1>
-          <p className="text-sm text-[var(--muted)]">Manage orders, routing, and dispatch across your fleet.</p>
-        </div>
-        <button
-          data-action="create"
-          onClick={() => { setEditingOrderId(null); setFormData({ ...initialForm }); setFormStep(1); setLoadError(''); setIsFormOpen(true); }}
-          className="flex items-center gap-2 bg-[var(--foreground)] text-[var(--background)] text-sm font-medium px-5 py-2.5 rounded-lg hover:opacity-90 transition-all shadow-lg shadow-[var(--foreground)]/10 active:scale-[0.98]"
-        >
-          <Plus className="w-4 h-4" /> <span>New Order</span>
-          <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono border border-[var(--background)]/30">N</kbd>
-        </button>
-      </div>
+      <PageHeader
+        title="Orders & Dispatch"
+        subtitle="Manage orders, routing, and dispatch across your fleet."
+        actions={
+          <button
+            data-action="create"
+            onClick={() => { setEditingOrderId(null); setFormData({ ...initialForm }); setFormStep(1); setLoadError(''); setIsFormOpen(true); }}
+            className={PRIMARY_BUTTON_CLASS}
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Order</span>
+            <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono">N</kbd>
+          </button>
+        }
+      />
 
       {loadError && !isFormOpen && (
         <div className="mb-6 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300 flex items-center gap-2 animate-slide-down">
@@ -774,6 +971,17 @@ function OrdersPageContent() {
                   </button>
                 </span>
               )}
+              {vendorFilter && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground)]">
+                  <span className="text-[var(--muted)]">Provider:</span>
+                  <span className="font-semibold truncate max-w-[120px]">
+                    {vendors.find(v => v.id === vendorFilter)?.name || 'Selected'}
+                  </span>
+                  <button onClick={() => setVendorFilter('')} className="hover:text-red-500 transition-colors" title="Clear provider filter">
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
               {statusFilter && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground)]">
                   <span className="text-[var(--muted)]">Status:</span>
@@ -786,9 +994,9 @@ function OrdersPageContent() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {(customerFilter || driverFilter || vehicleFilter || statusFilter) && (
+            {(customerFilter || driverFilter || vehicleFilter || vendorFilter || statusFilter) && (
               <button
-                onClick={() => { setStatusFilter(''); setCustomerFilter(''); setDriverFilter(''); setVehicleFilter(''); }}
+                onClick={() => { setStatusFilter(''); setCustomerFilter(''); setDriverFilter(''); setVehicleFilter(''); setVendorFilter(''); }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors"
               >
                 <X className="w-3 h-3" /> Clear all
@@ -805,7 +1013,7 @@ function OrdersPageContent() {
               <th className="text-left px-5 py-3 text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Customer</th>
               <th className="text-left px-5 py-3 text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Route</th>
               <th className="text-left px-5 py-3 text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Schedule</th>
-              <th className="text-left px-5 py-3 text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Driver</th>
+              <th className="text-left px-5 py-3 text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Carrier / Driver</th>
               <th className="text-left px-5 py-3 text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Status</th>
               <th className="text-right px-5 py-3 text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Actions</th>
             </tr>
@@ -847,11 +1055,11 @@ function OrdersPageContent() {
                     data-focused={isFocused}
                     tabIndex={0}
                     onFocus={() => setFocusedRowIndex(i)}
-                    onClick={() => setSelectedOrder(o)}
+                    onClick={() => handleOpenOrderDetail(o)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        setSelectedOrder(o);
+                        handleOpenOrderDetail(o);
                       }
                     }}
                     className={`hover:bg-[var(--surface)] cursor-pointer transition-colors border-b border-[var(--border)] last:border-0 group outline-none ${
@@ -888,22 +1096,59 @@ function OrdersPageContent() {
                       )}
                     </td>
                     <td className="px-5 py-4">
-                      <p className="text-sm">{o.driver ? `${o.driver.firstName} ${o.driver.lastName}` : o.externalDriverName || <span className="text-[var(--muted)]">Unassigned</span>}</p>
+                      {o.serviceProvider === 'OUTSOURCE' ? (
+                        <div>
+                          <p className="text-sm font-medium text-[var(--foreground)] truncate max-w-[170px]">
+                            {o.vendor?.name || o.serviceProviderName || 'Outsourced Fleet'}
+                          </p>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/20">
+                              {o.vendor?.vendorCode || 'OUTSOURCE'}
+                            </span>
+                            {o.externalDriverName && (
+                              <span className="text-[11px] text-[var(--muted)] truncate max-w-[110px]">
+                                · {o.externalDriverName}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <p className="text-sm font-medium">
+                            {o.driver ? `${o.driver.firstName} ${o.driver.lastName}` : <span className="text-[var(--muted)]">Unassigned</span>}
+                          </p>
+                          {o.vehicle && (
+                            <p className="text-[11px] text-[var(--muted)] font-mono">{o.vehicle.licensePlate}</p>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-4"><StatusBadge status={o.status} /></td>
                     <td className="px-5 py-4 text-right">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleStartEdit(o);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface)] hover:border-[var(--accent)] transition-colors"
-                        title="Edit Order"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Edit</span>
-                      </button>
+                      <div className="inline-flex items-center gap-1.5 justify-end">
+                        <Link
+                          href={`/waybill/${o.id}`}
+                          target="_blank"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[rgba(196,154,44,0.35)] bg-[rgba(196,154,44,0.1)] text-[#c49a2c] hover:bg-[#c49a2c] hover:text-white text-xs font-semibold transition-colors"
+                          title="View Official Waybill"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Waybill</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleStartEdit(o);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface)] hover:border-[var(--accent)] transition-colors"
+                          title="Edit Order"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Edit</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -931,9 +1176,7 @@ function OrdersPageContent() {
                   <p className="text-xs text-[var(--muted)]">Step {formStep} of 4 — {workflowSteps[formStep - 1].label}</p>
                 </div>
               </div>
-              <button data-action="close" aria-label="Close" onClick={() => !submitting && setIsFormOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--foreground)] transition-colors">
-                <X className="w-5 h-5" />
-              </button>
+              <CloseButton onClick={() => !submitting && setIsFormOpen(false)} />
             </div>
 
             {/* Stepper */}
@@ -1286,11 +1529,108 @@ function OrdersPageContent() {
 
                     {/* Outsource Fields */}
                     {isOutsourced && (
-                      <div className="grid grid-cols-2 gap-4 animate-slide-down">
-                        <Field label="Provider Name" required><input required className={inputClass} placeholder="Supplier name" value={formData.serviceProviderName} onChange={e => setFormData({ ...formData, serviceProviderName: e.target.value })} /></Field>
-                        <Field label="External Driver"><input className={inputClass} placeholder="Driver name" value={formData.externalDriverName} onChange={e => setFormData({ ...formData, externalDriverName: e.target.value })} /></Field>
-                        <Field label="Vehicle Number"><input className={inputClass} placeholder="License plate" value={formData.externalVehicleNumber} onChange={e => setFormData({ ...formData, externalVehicleNumber: e.target.value })} /></Field>
-                        <Field label="Vehicle Type"><input className={inputClass} placeholder="Dyna, trailer…" value={formData.externalVehicleType} onChange={e => setFormData({ ...formData, externalVehicleType: e.target.value })} /></Field>
+                      <div className="space-y-4 animate-slide-down">
+                        <Field label="External Fleet Provider" required>
+                          <VendorSearch
+                            vendors={vendors}
+                            value={formData.vendorId}
+                            onChange={(id, vendor) => {
+                              setFormData(prev => ({
+                                ...prev,
+                                vendorId: id,
+                                serviceProviderName: vendor.name,
+                              }));
+                            }}
+                          />
+                        </Field>
+
+                        {selectedVendor && (
+                          <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold bg-[var(--surface)] px-1.5 py-0.5 rounded border border-[var(--border)] text-[var(--accent)]">
+                                {selectedVendor.vendorCode}
+                              </span>
+                              <span className="font-medium">{selectedVendor.name}</span>
+                              <span className="text-[var(--muted)]">({selectedVendor.fleetSize ?? 0} trucks · {selectedVendor.city || 'KSA'})</span>
+                            </div>
+                            <div className="flex items-center gap-3 text-[var(--muted)]">
+                              {selectedVendor.phone && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Phone className="w-3.5 h-3.5" />
+                                  <span>{selectedVendor.phone}</span>
+                                </span>
+                              )}
+                              <Link
+                                href="/admin/vendors"
+                                target="_blank"
+                                className="text-[var(--accent)] hover:underline inline-flex items-center gap-1 font-medium"
+                              >
+                                View Fleet
+                                <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-4">
+                          <Field label="Provider Name (Display)" required>
+                            <input
+                              required
+                              className={inputClass}
+                              placeholder="Supplier or carrier name"
+                              value={formData.serviceProviderName}
+                              onChange={e => setFormData({ ...formData, serviceProviderName: e.target.value })}
+                            />
+                          </Field>
+                          <Field label="External Driver">
+                            <input
+                              className={inputClass}
+                              placeholder="Driver name"
+                              value={formData.externalDriverName}
+                              onChange={e => setFormData({ ...formData, externalDriverName: e.target.value })}
+                            />
+                          </Field>
+                          <Field label="Vehicle Plate Number">
+                            <input
+                              className={inputClass}
+                              placeholder="License plate"
+                              value={formData.externalVehicleNumber}
+                              onChange={e => setFormData({ ...formData, externalVehicleNumber: e.target.value })}
+                            />
+                          </Field>
+                          <Field label="Vehicle / Trailer Type">
+                            <input
+                              className={inputClass}
+                              placeholder="Flatbed, Lowbed, Reefer, Dyna…"
+                              value={formData.externalVehicleType}
+                              onChange={e => setFormData({ ...formData, externalVehicleType: e.target.value })}
+                            />
+                          </Field>
+                        </div>
+
+                        {selectedVendor?.vehicleTypesOffered && (
+                          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                            <span className="text-[10px] uppercase font-semibold text-[var(--muted)] mr-1">Suggested Types:</span>
+                            {selectedVendor.vehicleTypesOffered.split(',').map((type: string) => {
+                              const cleanType = type.trim();
+                              if (!cleanType) return null;
+                              return (
+                                <button
+                                  key={cleanType}
+                                  type="button"
+                                  onClick={() => setFormData({ ...formData, externalVehicleType: cleanType })}
+                                  className={`text-[11px] px-2 py-0.5 rounded border transition-colors ${
+                                    formData.externalVehicleType.toLowerCase() === cleanType.toLowerCase()
+                                      ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)] font-semibold'
+                                      : 'border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:border-[var(--accent)]/40'
+                                  }`}
+                                >
+                                  {cleanType}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1338,7 +1678,13 @@ function OrdersPageContent() {
                         </div>
                         <div>
                           <span className="block text-[10px] uppercase text-[var(--muted)] mb-0.5">Provider</span>
-                          <span className="font-medium">{isCompanyFleet ? 'Company Fleet' : isOutsourced ? formData.serviceProviderName : '—'}</span>
+                          <span className="font-medium">
+                            {isCompanyFleet
+                              ? 'Company Fleet'
+                              : isOutsourced
+                                ? (selectedVendor ? `${selectedVendor.name} (${selectedVendor.vendorCode})` : (formData.serviceProviderName || 'Outsourced'))
+                                : '—'}
+                          </span>
                         </div>
                         {formData.totalAmount && (
                           <div>
@@ -1436,6 +1782,15 @@ function OrdersPageContent() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                <Link
+                  href={`/waybill/${selectedOrder.id}`}
+                  target="_blank"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#c49a2c] hover:bg-[#b38922] text-white text-xs font-semibold shadow-sm transition-all"
+                  title="Generate Official Consignment Note / Waybill (قسيمة بضاعة)"
+                >
+                  <FileText className="w-3.5 h-3.5" /> Waybill (قسيمة بضاعة)
+                </Link>
+
                 <button
                   onClick={() => handleStartEdit(selectedOrder)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs font-semibold hover:bg-[var(--surface)] text-[var(--foreground)] transition-colors"
@@ -1462,9 +1817,7 @@ function OrdersPageContent() {
                 >
                   <Copy className="w-4 h-4" />
                 </button>
-                <button data-action="close" aria-label="Close" onClick={() => setSelectedOrder(null)} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--foreground)] transition-colors">
-                  <X className="w-5 h-5" />
-                </button>
+                <CloseButton onClick={() => setSelectedOrder(null)} />
               </div>
             </div>
 
@@ -1511,7 +1864,12 @@ function OrdersPageContent() {
                         <p className="text-sm font-medium mb-1">{loc.address}</p>
                         <div className="flex items-center gap-4 text-xs text-[var(--muted)]">
                           {loc.city && <span>{loc.city}</span>}
-                          {loc.contactName && <span>📞 {loc.contactName} {loc.contactPhone ? `(${loc.contactPhone})` : ''}</span>}
+                          {loc.contactName && (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="w-3.5 h-3.5" />
+                              <span>{loc.contactName} {loc.contactPhone ? `(${loc.contactPhone})` : ''}</span>
+                            </span>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1587,7 +1945,24 @@ function OrdersPageContent() {
                         <span className="font-medium">{selectedOrder.externalVehicleNumber || 'Unassigned'}</span>
                       )}
                     </div>
-                    <div className="flex justify-between"><span className="text-[var(--muted)]">Provider</span><span className="font-medium">{selectedOrder.serviceProviderName || selectedOrder.serviceProvider || '—'}</span></div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-[var(--muted)]">Provider</span>
+                      {selectedOrder.vendor ? (
+                        <Link
+                          href="/admin/vendors"
+                          className="font-medium text-[var(--accent)] hover:underline inline-flex items-center gap-1.5"
+                          onClick={() => setSelectedOrder(null)}
+                        >
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/20 font-bold">
+                            {selectedOrder.vendor.vendorCode}
+                          </span>
+                          <span>{selectedOrder.vendor.name}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </Link>
+                      ) : (
+                        <span className="font-medium">{selectedOrder.serviceProviderName || selectedOrder.serviceProvider || '—'}</span>
+                      )}
+                    </div>
                     <div className="flex justify-between"><span className="text-[var(--muted)]">Created</span><span className="font-medium">{new Date(selectedOrder.createdAt).toLocaleDateString()}</span></div>
                   </div>
                 </div>

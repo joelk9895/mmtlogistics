@@ -1,12 +1,17 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/session';
 import prisma from '@/lib/prisma';
-import { getPlatformSettings } from '@/lib/platform-settings';
+import { getPlatformSettings, setCachedPlatformSettings } from '@/lib/platform-settings';
+import { CACHE_TAG_REQUESTS, CACHE_TAG_SETTINGS, CACHE_TAG_STATS, invalidateApiCacheTags } from '@/lib/api-cache';
+import { createOptimizedJsonResponse } from '@/lib/api-response';
 
-export async function GET() {
-  const session = await getSession();
+export async function GET(request: Request) {
+  const session = await getSession(request);
   if (!session || session.role !== 'ADMIN') return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  return NextResponse.json(await getPlatformSettings());
+  const settings = await getPlatformSettings();
+  return createOptimizedJsonResponse(request, settings, {
+    cacheControl: { maxAgeSeconds: 60, staleWhileRevalidateSeconds: 120 },
+  });
 }
 
 export async function PUT(request: Request) {
@@ -48,6 +53,8 @@ export async function PUT(request: Request) {
         defaultNoticePeriodDays,
       },
     });
+    setCachedPlatformSettings(settings);
+    invalidateApiCacheTags([CACHE_TAG_SETTINGS, CACHE_TAG_STATS, CACHE_TAG_REQUESTS]);
     return NextResponse.json(settings);
   } catch (error) {
     console.error('Failed to update platform settings:', error);

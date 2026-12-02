@@ -5,11 +5,21 @@ const prismaClientSingleton = () => {
 }
 
 declare const globalThis: {
-  prismaGlobal: ReturnType<typeof prismaClientSingleton>;
+  prismaGlobal?: ReturnType<typeof prismaClientSingleton>;
 } & typeof global;
 
-const prisma = globalThis.prismaGlobal ?? prismaClientSingleton()
+const getPrismaClient = () => {
+  const currentInstance = globalThis.prismaGlobal
+  if (!currentInstance || !(currentInstance as any).vendor) {
+    const newInstance = prismaClientSingleton()
+    if (process.env.NODE_ENV !== 'production') {
+      globalThis.prismaGlobal = newInstance
+    }
+    return newInstance
+  }
+  return currentInstance
+}
+
+const prisma = getPrismaClient()
 
 export default prisma
-
-if (process.env.NODE_ENV !== 'production') globalThis.prismaGlobal = prisma

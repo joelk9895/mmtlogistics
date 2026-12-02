@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  buildDriverCacheTag,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
 
 export async function POST(request: Request) {
   try {
@@ -51,7 +57,6 @@ export async function POST(request: Request) {
       },
     });
 
-    // Update vehicle odometer if provided and greater than current
     if (odo && (!driver.primaryVehicle.currentOdometerKm || odo > driver.primaryVehicle.currentOdometerKm)) {
       await prisma.vehicle.update({
         where: { id: driver.primaryVehicle.id },
@@ -61,6 +66,8 @@ export async function POST(request: Request) {
         },
       });
     }
+
+    invalidateApiCacheTags([buildDriverCacheTag(driverId), CACHE_TAG_DRIVER_ALL, CACHE_TAG_VEHICLES]);
 
     return NextResponse.json({
       success: true,
@@ -72,4 +79,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
-

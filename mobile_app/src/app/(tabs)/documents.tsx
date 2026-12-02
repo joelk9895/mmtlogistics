@@ -8,7 +8,6 @@ import {
   RefreshControl,
   ActivityIndicator,
   TextInput,
-  Image,
   Alert,
   Platform,
   Linking,
@@ -16,6 +15,7 @@ import {
   KeyboardAvoidingView,
   TouchableWithoutFeedback,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -689,7 +689,12 @@ export default function DocumentsScreen() {
             <AppleSymbol iosName="xmark.circle.fill" fallbackName="close-circle" size={34} color="#FFFFFF" />
           </TouchableOpacity>
           {previewImage && (
-            <Image source={{ uri: previewImage }} style={styles.fullscreenImage} resizeMode="contain" />
+            <ExpoImage
+              source={{ uri: previewImage }}
+              style={styles.fullscreenImage}
+              contentFit="contain"
+              cachePolicy="memory-disk"
+            />
           )}
         </View>
       </Modal>

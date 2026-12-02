@@ -31,9 +31,9 @@ export async function decrypt(input: string): Promise<SessionPayload | null> {
   }
 }
 
-export async function createSession(payload: SessionPayload) {
-  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 1 day
-  const session = await encrypt(payload);
+export async function createSession(payload: SessionPayload, existingToken?: string) {
+  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const session = existingToken || (await encrypt(payload));
 
   const cookieStore = await cookies();
   cookieStore.set('session', session, {
@@ -76,23 +76,30 @@ export async function getSession(request?: Request) {
   }
 }
 
-export async function updateSession(request: NextRequest) {
-  const session = request.cookies.get('session')?.value;
-  if (!session) return null;
+export async function refreshSessionFromRequest(
+  request: NextRequest
+): Promise<{ session: SessionPayload; response: NextResponse } | null> {
+  const sessionToken = request.cookies.get('session')?.value;
+  if (!sessionToken) return null;
 
-  const parsed = await decrypt(session);
+  const parsed = await decrypt(sessionToken);
   if (!parsed) return null;
 
-  const res = NextResponse.next();
+  const response = NextResponse.next();
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  res.cookies.set('session', session, {
+  response.cookies.set('session', sessionToken, {
     expires,
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
   });
-  return res;
+  return { session: parsed, response };
+}
+
+export async function updateSession(request: NextRequest) {
+  const refreshed = await refreshSessionFromRequest(request);
+  return refreshed ? refreshed.response : null;
 }
 
 export async function deleteSession() {

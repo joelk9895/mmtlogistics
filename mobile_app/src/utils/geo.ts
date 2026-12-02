@@ -58,6 +58,18 @@ export async function verifyLocationWithinBuffer(
   },
   radiusKm = PICKUP_GEOFENCE_RADIUS_KM
 ): Promise<GeofenceVerificationResult> {
+  // ── DEV BUILD: GEOFENCING DISABLED FOR TESTING ──
+  const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
+  if (isDev) {
+    return {
+      verified: true,
+      driverCoords: { latitude: 24.7136, longitude: 46.6753 },
+      targetCoords: { latitude: 24.7136, longitude: 46.6753 },
+      distanceKm: 0.05,
+      distanceMeters: 50,
+    };
+  }
+
   try {
     // 1. Get current driver position with high accuracy
     const permission = await Location.getForegroundPermissionsAsync();

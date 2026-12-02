@@ -7,7 +7,12 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --test __tests__/*.test.ts",
+    "seed": "node --experimental-strip-types prisma/seed-data.ts",
     "postinstall": "prisma skills sync || exit 0"
+  },
+  "prisma": {
+    "seed": "node --experimental-strip-types prisma/seed-data.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

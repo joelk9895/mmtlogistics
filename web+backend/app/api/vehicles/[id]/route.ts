@@ -2,6 +2,14 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import { Prisma } from '@prisma/client';
+import {
+  CACHE_TAG_DRIVERS,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -10,36 +18,48 @@ export async function GET(request: Request, { params }: RouteParams) {
   if (authError) return authError;
   try {
     const { id } = await params;
-    const vehicle = await prisma.vehicle.findUnique({
-      where: { id },
-      include: {
-        assignedDriver: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            employeeId: true,
-            phone: true,
-            status: true,
-            leaves: {
-              where: {
-                status: 'APPROVED',
-              },
-              orderBy: { startDate: 'desc' },
-              take: 5,
-              select: { id: true, startDate: true, endDate: true, reason: true, status: true },
-            },
-          },
-        },
-        maintenanceRecords: { orderBy: { createdAt: 'desc' }, take: 20 },
-        fuelLogs: { orderBy: { date: 'desc' }, take: 20 },
-        vehicleDocuments: { orderBy: { createdAt: 'desc' } },
-        inspections: { orderBy: { date: 'desc' }, take: 10 },
-        _count: { select: { orders: true } },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_VEHICLES],
+        ttlSeconds: 30,
+        staleWhileRevalidateSeconds: 60,
       },
-    });
-    if (!vehicle) return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
-    return NextResponse.json(vehicle);
+      async () => {
+        const vehicle = await prisma.vehicle.findUnique({
+          where: { id },
+          include: {
+            assignedDriver: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                employeeId: true,
+                phone: true,
+                status: true,
+                leaves: {
+                  where: {
+                    status: 'APPROVED',
+                  },
+                  orderBy: { startDate: 'desc' },
+                  take: 5,
+                  select: { id: true, startDate: true, endDate: true, reason: true, status: true },
+                },
+              },
+            },
+            maintenanceRecords: { orderBy: { createdAt: 'desc' }, take: 20 },
+            fuelLogs: { orderBy: { date: 'desc' }, take: 20 },
+            vehicleDocuments: { orderBy: { createdAt: 'desc' } },
+            inspections: { orderBy: { date: 'desc' }, take: 10 },
+            _count: { select: { orders: true } },
+          },
+        });
+        if (!vehicle) {
+          return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
+        }
+        return vehicle;
+      }
+    );
   } catch (error) {
     console.error('Vehicle detail error:', error);
     return NextResponse.json({ error: 'Failed to fetch vehicle' }, { status: 500 });
@@ -121,6 +141,12 @@ export async function PUT(request: Request, { params }: RouteParams) {
     }
 
     const vehicle = await prisma.vehicle.update({ where: { id }, data });
+    invalidateApiCacheTags([
+      CACHE_TAG_VEHICLES,
+      CACHE_TAG_DRIVERS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
     return NextResponse.json(vehicle);
   } catch (error) {
     console.error('Vehicle update error:', error);
@@ -135,6 +161,12 @@ export async function DELETE(request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
     await prisma.vehicle.delete({ where: { id } });
+    invalidateApiCacheTags([
+      CACHE_TAG_VEHICLES,
+      CACHE_TAG_DRIVERS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Vehicle delete error:', error);

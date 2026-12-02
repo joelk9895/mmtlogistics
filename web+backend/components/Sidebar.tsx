@@ -3,32 +3,69 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useKeyboard } from './KeyboardProvider';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  Building2,
+  IdCard,
+  Keyboard,
+  Layers,
+  LayoutDashboard,
+  Moon,
+  Package,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  Truck,
+  Users,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import {
+  type AdminIconKey,
+  type AdminNavigationItem,
+  type AdminQuickAction,
+  buildQuickActionUrl,
+  filterNavigationItems,
+  filterQuickActions,
+  isNavigationItemActive,
+} from '@/lib/admin-navigation';
 
-const navItems = [
-  { name: 'Overview', href: '/admin', icon: '⌘', shortcutKey: 'H' },
-  { name: 'Orders', href: '/admin/orders', icon: '▦', accent: true, shortcutKey: 'O' },
-  { name: 'Customers', href: '/admin/customers', icon: '◎', shortcutKey: 'C' },
-  { name: 'Drivers', href: '/admin/drivers', icon: '◉', shortcutKey: 'D' },
-  { name: 'Vehicles', href: '/admin/vehicles', icon: '▣', shortcutKey: 'V' },
-  { name: 'Vehicle Types', href: '/admin/vehicles/types', icon: '⬡' },
-  { name: 'Maintenance', href: '/admin/maintenance', icon: '🔧', shortcutKey: 'M' },
-  { name: 'Settings', href: '/admin/settings', icon: '⚙', shortcutKey: 'S' },
-];
+type PaletteEntry =
+  | { type: 'action'; item: AdminQuickAction }
+  | { type: 'nav'; item: AdminNavigationItem };
 
-const quickActions = [
-  { label: 'New Order', href: '/admin/orders', param: 'create', shortcut: 'O', icon: '▦' },
-  { label: 'New Customer', href: '/admin/customers', param: 'create', shortcut: 'C', icon: '◎' },
-  { label: 'New Driver', href: '/admin/drivers', param: 'create', shortcut: 'D', icon: '◉' },
-  { label: 'New Vehicle', href: '/admin/vehicles', param: 'create', shortcut: 'V', icon: '▣' },
-  { label: 'Schedule Maintenance', href: '/admin/maintenance', param: 'create', shortcut: 'M', icon: '🔧' },
-  { label: 'Review Requests & Approvals', href: '/admin', param: 'requests', shortcut: 'R', icon: '⚡' },
-];
+function renderNavigationIcon(iconKey: AdminIconKey, className: string) {
+  switch (iconKey) {
+    case 'overview':
+      return <LayoutDashboard className={className} />;
+    case 'orders':
+      return <Package className={className} />;
+    case 'customers':
+      return <Users className={className} />;
+    case 'drivers':
+      return <IdCard className={className} />;
+    case 'vehicles':
+      return <Truck className={className} />;
+    case 'vehicleTypes':
+      return <Layers className={className} />;
+    case 'vendors':
+      return <Building2 className={className} />;
+    case 'maintenance':
+      return <Wrench className={className} />;
+    case 'settings':
+      return <Settings className={className} />;
+    case 'requests':
+      return <Zap className={className} />;
+  }
+}
 
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, toggle } = useTheme();
+  const { setShowHelp } = useKeyboard();
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandSearch, setCommandSearch] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -39,44 +76,55 @@ export default function Sidebar() {
 
   useEffect(() => {
     const loadRequestsSummary = () => {
-      fetch('/api/admin/requests?limit=1')
-        .then(r => r.json())
-        .then(data => {
-          if (data?.summary?.totalPending !== undefined) {
-            setPendingRequestsCount(data.summary.totalPending);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      fetch('/api/admin/requests/summary')
+        .then((response) => response.json())
+        .then((responsePayload) => {
+          if (responsePayload?.totalPending !== undefined) {
+            setPendingRequestsCount(responsePayload.totalPending);
           }
-          if (data?.summary?.pendingMaintenance !== undefined) {
-            setPendingMaintenanceCount(data.summary.pendingMaintenance);
+          if (responsePayload?.pendingMaintenance !== undefined) {
+            setPendingMaintenanceCount(responsePayload.pendingMaintenance);
           }
         })
         .catch(() => {});
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadRequestsSummary();
+      }
+    };
+
     loadRequestsSummary();
     const interval = setInterval(loadRequestsSummary, 30000);
-    return () => clearInterval(interval);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
-  // Global keyboard shortcut: Ctrl/Cmd + K for command palette
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        setCommandOpen(prev => !prev);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
+        event.preventDefault();
+        setCommandOpen((previous) => !previous);
         setCommandSearch('');
         setActiveIndex(0);
         return;
       }
-      if (e.key === 'Escape' && commandOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
+      if (event.key === 'Escape' && commandOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         setCommandOpen(false);
         return;
       }
-      // Ctrl/Cmd + N for new order (the most common action)
-      if ((e.metaKey || e.ctrlKey) && e.key === 'n' && !e.shiftKey) {
-        e.preventDefault();
+      if ((event.metaKey || event.ctrlKey) && event.key === 'n' && !event.shiftKey) {
+        event.preventDefault();
         router.push('/admin/orders?create=1');
       }
     };
@@ -90,10 +138,9 @@ export default function Sidebar() {
     }
   }, [commandOpen]);
 
-  // Close command palette on click outside
   useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (commandRef.current && !commandRef.current.contains(e.target as Node)) {
+    const handleClick = (event: MouseEvent) => {
+      if (commandRef.current && !commandRef.current.contains(event.target as Node)) {
         setCommandOpen(false);
       }
     };
@@ -103,68 +150,75 @@ export default function Sidebar() {
     }
   }, [commandOpen]);
 
-  const filteredActions = quickActions.filter(a =>
-    a.label.toLowerCase().includes(commandSearch.toLowerCase())
+  const filteredActions = useMemo(
+    () => filterQuickActions(commandSearch),
+    [commandSearch]
+  );
+  const filteredNav = useMemo(
+    () => filterNavigationItems(commandSearch),
+    [commandSearch]
   );
 
-  const filteredNav = navItems.filter(n =>
-    n.name.toLowerCase().includes(commandSearch.toLowerCase())
+  const allItems: PaletteEntry[] = useMemo(
+    () => [
+      ...filteredActions.map((item) => ({ type: 'action' as const, item })),
+      ...filteredNav.map((item) => ({ type: 'nav' as const, item })),
+    ],
+    [filteredActions, filteredNav]
   );
 
-  // Build a flat list of all selectable items for arrow-key navigation
-  const allItems: { type: 'action' | 'nav'; index: number; item: any }[] = [];
-  filteredActions.forEach((a, i) => allItems.push({ type: 'action', index: i, item: a }));
-  filteredNav.forEach((n, i) => allItems.push({ type: 'nav', index: i, item: n }));
-
-  // Reset activeIndex when search changes
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [commandSearch]);
-
-  const executeItem = useCallback((idx: number) => {
-    const entry = allItems[idx];
-    if (!entry) return;
-    if (entry.type === 'action') {
-      router.push(`${entry.item.href}?${entry.item.param}=1`);
-    } else {
-      router.push(entry.item.href);
-    }
-    setCommandOpen(false);
-    setCommandSearch('');
-  }, [allItems, router]);
-
-  const handleCommandKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      setCommandOpen(false);
-      return;
-    }
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setActiveIndex(prev => Math.min(prev + 1, allItems.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActiveIndex(prev => Math.max(prev - 1, 0));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      executeItem(activeIndex);
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-      if (e.shiftKey) {
-        setActiveIndex(prev => Math.max(prev - 1, 0));
-      } else {
-        setActiveIndex(prev => Math.min(prev + 1, allItems.length - 1));
+  const executeItem = useCallback(
+    (index: number) => {
+      const entry = allItems[index];
+      if (!entry) {
+        return;
       }
-    }
-  }, [activeIndex, allItems.length, executeItem]);
+      if (entry.type === 'action') {
+        router.push(buildQuickActionUrl(entry.item));
+      } else {
+        router.push(entry.item.href);
+      }
+      setCommandOpen(false);
+      setCommandSearch('');
+    },
+    [allItems, router]
+  );
 
+  const handleCommandKeyDown = useCallback(
+    (event: React.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setCommandOpen(false);
+        return;
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setActiveIndex((previous) => Math.min(previous + 1, Math.max(0, allItems.length - 1)));
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActiveIndex((previous) => Math.max(previous - 1, 0));
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        executeItem(activeIndex);
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          setActiveIndex((previous) => Math.max(previous - 1, 0));
+        } else {
+          setActiveIndex((previous) => Math.min(previous + 1, Math.max(0, allItems.length - 1)));
+        }
+      }
+    },
+    [activeIndex, allItems.length, executeItem]
+  );
+
+  const navigationItems = filterNavigationItems('');
   let itemCounter = 0;
 
   return (
     <>
       <aside className="w-56 border-r border-[var(--border)] flex flex-col bg-[var(--card)] shrink-0 h-screen sticky top-0">
-        {/* Logo */}
         <div className="px-5 py-5 border-b border-[var(--border)]">
           <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 bg-[var(--accent)] rounded-md flex items-center justify-center text-white text-xs font-bold">
@@ -176,37 +230,39 @@ export default function Sidebar() {
           </div>
         </div>
 
-        {/* Quick Create */}
         <div className="px-3 pt-4 pb-2">
           <button
+            type="button"
             onClick={() => setCommandOpen(true)}
             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] font-medium border border-dashed border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:border-[var(--accent)]/50 hover:bg-[var(--accent)]/5 transition-all duration-200 group"
           >
-            <span className="text-base leading-none group-hover:text-[var(--accent)] transition-colors">+</span>
+            <Plus className="w-4 h-4 shrink-0 group-hover:text-[var(--accent)] transition-colors" />
             <span className="flex-1 text-left">Quick create</span>
             <kbd className="kbd-hint">⌘K</kbd>
           </button>
         </div>
 
-        {/* Nav */}
-        <nav className="flex-1 px-3 py-2 space-y-0.5" role="navigation" aria-label="Main navigation">
-          {navItems.map((item) => {
-            const isActive = item.href === '/admin'
-              ? pathname === '/admin'
-              : pathname.startsWith(item.href);
+        <nav className="flex-1 px-3 py-2 space-y-0.5 overflow-y-auto" role="navigation" aria-label="Main navigation">
+          {navigationItems.map((item) => {
+            const isActive = isNavigationItemActive(pathname, item.href);
             return (
               <Link
                 key={item.name}
                 href={item.href}
-                className={`flex items-center gap-3 px-3 py-2 rounded-md text-[13px] font-medium transition-colors duration-150 ${
+                className={`group flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 ${
                   isActive
                     ? 'bg-[var(--surface)] text-[var(--foreground)]'
                     : 'text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)]'
                 }`}
                 aria-current={isActive ? 'page' : undefined}
               >
-                <span className={`text-xs ${isActive && item.accent ? 'opacity-100' : 'opacity-60'}`}>{item.icon}</span>
-                <span className="flex-1">{item.name}</span>
+                {renderNavigationIcon(
+                  item.iconKey,
+                  `w-4 h-4 shrink-0 transition-opacity ${
+                    isActive ? 'opacity-100 text-[var(--foreground)]' : 'opacity-70 group-hover:opacity-100'
+                  }`
+                )}
+                <span className="flex-1 truncate">{item.name}</span>
                 {item.name === 'Overview' && pendingRequestsCount > 0 && (
                   <span
                     title={`${pendingRequestsCount} pending driver request(s) awaiting approval`}
@@ -224,54 +280,57 @@ export default function Sidebar() {
                   </span>
                 )}
                 {item.shortcutKey && (
-                  <span className="text-[9px] font-mono text-[var(--muted)]/40 opacity-0 group-hover:opacity-100 transition-opacity" title={`G then ${item.shortcutKey}`}>
+                  <span
+                    className="text-[9px] font-mono text-[var(--muted)]/40 opacity-0 group-hover:opacity-100 transition-opacity"
+                    title={`G then ${item.shortcutKey}`}
+                  >
                     G{item.shortcutKey}
                   </span>
                 )}
                 {item.accent && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] opacity-60" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] opacity-75" />
                 )}
               </Link>
             );
           })}
         </nav>
 
-        {/* Footer */}
-        <div className="px-3 py-4 border-t border-[var(--border)] space-y-2">
-          {/* Theme toggle */}
+        <div className="px-3 py-4 border-t border-[var(--border)] space-y-1">
           <button
+            type="button"
             onClick={toggle}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-[13px] font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors duration-150"
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors duration-150"
           >
-            <span className="text-xs opacity-60">{theme === 'dark' ? '☀' : '☽'}</span>
-            {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4 shrink-0 opacity-75" />
+            ) : (
+              <Moon className="w-4 h-4 shrink-0 opacity-75" />
+            )}
+            <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
           </button>
 
-          {/* Keyboard help */}
           <button
-            onClick={() => {
-              // Dispatch a ? key event so the KeyboardProvider shows help
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-[13px] font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors duration-150"
+            type="button"
+            onClick={() => setShowHelp(true)}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors duration-150"
           >
-            <span className="text-xs opacity-60">⌨</span>
+            <Keyboard className="w-4 h-4 shrink-0 opacity-75" />
             <span className="flex-1 text-left">Shortcuts</span>
             <kbd className="kbd-hint">?</kbd>
           </button>
 
-          {/* User */}
-          <div className="flex items-center gap-2 px-3 py-2 justify-between">
+          <div className="flex items-center gap-2 px-3 py-2 justify-between pt-2">
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-full bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[10px] text-[var(--muted)] font-medium">
                 A
               </div>
               <span className="text-xs text-[var(--muted)]">Admin</span>
             </div>
-            <button 
+            <button
+              type="button"
               onClick={async () => {
                 await fetch('/api/auth/logout', { method: 'POST' });
-                window.location.href = '/login';
+                router.push('/login');
               }}
               className="text-[10px] uppercase font-bold text-[var(--muted)] hover:text-[var(--destructive)] transition-colors"
             >
@@ -281,26 +340,36 @@ export default function Sidebar() {
         </div>
       </aside>
 
-      {/* Command Palette Modal */}
       {commandOpen && (
-        <div className="fixed inset-0 z-[100] flex items-start justify-center pt-[20vh]" role="dialog" aria-label="Command palette" aria-modal="true">
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm animate-fade-in" onClick={() => setCommandOpen(false)} />
+        <div
+          className="fixed inset-0 z-[100] flex items-start justify-center pt-[20vh]"
+          role="dialog"
+          aria-label="Command palette"
+          aria-modal="true"
+        >
+          <div
+            className="absolute inset-0 bg-black/50 backdrop-blur-sm animate-fade-in"
+            onClick={() => setCommandOpen(false)}
+          />
           <div
             ref={commandRef}
             className="relative w-full max-w-lg bg-[var(--background)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden animate-scale-in"
           >
-            {/* Search */}
             <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)]">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--muted)]"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <Search className="w-4 h-4 text-[var(--muted)] shrink-0" />
               <input
                 ref={inputRef}
                 type="text"
-                placeholder="Search actions, pages…"
+                placeholder="Search actions, pages..."
                 className="flex-1 bg-transparent outline-none text-sm text-[var(--foreground)] placeholder:text-[var(--muted)]"
                 value={commandSearch}
-                onChange={e => setCommandSearch(e.target.value)}
+                onChange={(event) => {
+                  setCommandSearch(event.target.value);
+                  setActiveIndex(0);
+                }}
                 onKeyDown={handleCommandKeyDown}
                 aria-label="Search commands"
+                aria-controls="command-results-listbox"
                 aria-activedescendant={allItems[activeIndex] ? `cmd-item-${activeIndex}` : undefined}
                 role="combobox"
                 aria-expanded="true"
@@ -313,30 +382,38 @@ export default function Sidebar() {
               </div>
             </div>
 
-            {/* Results list */}
-            <div role="listbox" aria-label="Command results" className="max-h-80 overflow-y-auto">
-              {/* Quick Actions */}
+            <div id="command-results-listbox" role="listbox" aria-label="Command results" className="max-h-80 overflow-y-auto">
               {filteredActions.length > 0 && (
                 <div className="px-2 py-2">
-                  <div className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">Quick Actions</div>
-                  {filteredActions.map((action, i) => {
-                    const globalIdx = itemCounter++;
-                    const isActive = globalIdx === activeIndex;
+                  <div className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    Quick Actions
+                  </div>
+                  {filteredActions.map((action) => {
+                    const globalIndex = itemCounter++;
+                    const isActive = globalIndex === activeIndex;
                     return (
                       <button
                         key={action.label}
-                        id={`cmd-item-${globalIdx}`}
+                        type="button"
+                        id={`cmd-item-${globalIndex}`}
                         role="option"
                         aria-selected={isActive}
-                        onClick={() => executeItem(globalIdx)}
-                        onMouseEnter={() => setActiveIndex(globalIdx)}
+                        onClick={() => executeItem(globalIndex)}
+                        onMouseEnter={() => setActiveIndex(globalIndex)}
                         className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors group ${
                           isActive ? 'bg-[var(--accent)]/10 text-[var(--foreground)]' : 'hover:bg-[var(--surface)]'
                         }`}
                       >
-                        <span className={`text-xs ${isActive ? 'opacity-100' : 'opacity-60'}`}>{action.icon}</span>
+                        {renderNavigationIcon(
+                          action.iconKey,
+                          `w-4 h-4 shrink-0 ${isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-65'}`
+                        )}
                         <span className="flex-1 text-left font-medium">{action.label}</span>
-                        <kbd className={`kbd-hint ${isActive ? 'border-[var(--accent)]/30 text-[var(--accent)]' : ''}`}>
+                        <kbd
+                          className={`kbd-hint ${
+                            isActive ? 'border-[var(--accent)]/30 text-[var(--accent)]' : ''
+                          }`}
+                        >
                           ⌘{action.shortcut}
                         </kbd>
                       </button>
@@ -345,29 +422,40 @@ export default function Sidebar() {
                 </div>
               )}
 
-              {/* Navigate */}
               {filteredNav.length > 0 && (
                 <div className="px-2 py-2 border-t border-[var(--border)]">
-                  <div className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">Navigate</div>
-                  {filteredNav.map((item, i) => {
-                    const globalIdx = itemCounter++;
-                    const isActive = globalIdx === activeIndex;
+                  <div className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    Navigate
+                  </div>
+                  {filteredNav.map((item) => {
+                    const globalIndex = itemCounter++;
+                    const isActive = globalIndex === activeIndex;
                     return (
                       <button
                         key={item.name}
-                        id={`cmd-item-${globalIdx}`}
+                        type="button"
+                        id={`cmd-item-${globalIndex}`}
                         role="option"
                         aria-selected={isActive}
-                        onClick={() => executeItem(globalIdx)}
-                        onMouseEnter={() => setActiveIndex(globalIdx)}
+                        onClick={() => executeItem(globalIndex)}
+                        onMouseEnter={() => setActiveIndex(globalIndex)}
                         className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
                           isActive ? 'bg-[var(--accent)]/10 text-[var(--foreground)]' : 'hover:bg-[var(--surface)]'
                         }`}
                       >
-                        <span className={`text-xs ${isActive ? 'opacity-100' : 'opacity-60'}`}>{item.icon}</span>
+                        {renderNavigationIcon(
+                          item.iconKey,
+                          `w-4 h-4 shrink-0 ${isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-65'}`
+                        )}
                         <span className="flex-1 text-left">{item.name}</span>
                         {item.shortcutKey && (
-                          <span className={`text-[10px] font-mono ${isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}>G{item.shortcutKey}</span>
+                          <span
+                            className={`text-[10px] font-mono ${
+                              isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                            }`}
+                          >
+                            G{item.shortcutKey}
+                          </span>
                         )}
                       </button>
                     );
@@ -376,13 +464,16 @@ export default function Sidebar() {
               )}
 
               {filteredActions.length === 0 && filteredNav.length === 0 && (
-                <div className="px-4 py-8 text-center text-sm text-[var(--muted)]">No results found</div>
+                <div className="px-4 py-8 text-center text-sm text-[var(--muted)]">
+                  No results found
+                </div>
               )}
             </div>
 
-            {/* Footer hint */}
             <div className="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--surface)]/30 flex items-center justify-between">
-              <span className="text-[10px] text-[var(--muted)]">{allItems.length} result{allItems.length !== 1 ? 's' : ''}</span>
+              <span className="text-[10px] text-[var(--muted)]">
+                {allItems.length} result{allItems.length !== 1 ? 's' : ''}
+              </span>
               <span className="text-[10px] text-[var(--muted)]">
                 <kbd className="kbd-hint mr-1">Tab</kbd> to navigate · <kbd className="kbd-hint mx-1">↵</kbd> to select
               </span>

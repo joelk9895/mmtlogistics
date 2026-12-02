@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap } from 'react-leaflet';
+import { ChevronRight, Move } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -164,7 +165,7 @@ function LocationMarker({ latitude, longitude, address, onLocationSelect }: any)
           </p>
           {onLocationSelect && (
             <div className="mt-2 pt-1.5 border-t border-zinc-800 text-[10px] text-zinc-400 flex items-center gap-1">
-              <span className="text-yellow-400">✦</span> Drag marker or click map to move
+              <Move className="w-3 h-3 text-yellow-400 shrink-0" /> Drag marker or click map to move
             </div>
           )}
         </div>
@@ -203,7 +204,7 @@ function DriverMarkers({ markers }: { markers: NonNullable<MapDisplayProps['mark
                 </div>
                 {marker.detail && (
                   <div className="text-xs text-zinc-400 mt-1 flex items-center gap-1.5 font-sans">
-                    <span className="text-yellow-400 font-mono">↳</span> {marker.detail}
+                    <ChevronRight className="w-3.5 h-3.5 text-yellow-400 shrink-0" /> {marker.detail}
                   </div>
                 )}
                 <div className="mt-2.5 pt-1.5 border-t border-zinc-800/80 text-[10px] font-mono text-zinc-500 flex justify-between">

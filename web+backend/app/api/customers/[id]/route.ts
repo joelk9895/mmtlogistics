@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
+import { CACHE_TAG_CUSTOMERS, CACHE_TAG_ORDERS, CACHE_TAG_STATS, invalidateApiCacheTags } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const authError = await authenticate(request);
@@ -8,27 +10,39 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   try {
     const { id } = await params;
-    const customer = await prisma.customer.findUnique({
-      where: { id },
-      include: {
-        orders: {
-          orderBy: { createdAt: 'desc' },
-          take: 20,
-          include: {
-            driver: { select: { firstName: true, lastName: true, employeeId: true } },
-            vehicle: { select: { fleetNumber: true, make: true, model: true, licensePlate: true } },
-          },
-        },
-        _count: { select: { orders: true } },
-        parent: { select: { id: true, companyName: true, accountNumber: true } },
-        children: {
-          select: { id: true, companyName: true, accountNumber: true, division: true, status: true, contactPerson: true, email: true, phone: true },
-          orderBy: { companyName: 'asc' },
-        },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_CUSTOMERS, CACHE_TAG_ORDERS],
+        ttlSeconds: 60,
+        staleWhileRevalidateSeconds: 120,
       },
-    });
-    if (!customer) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
-    return NextResponse.json(customer);
+      async () => {
+        const customer = await prisma.customer.findUnique({
+          where: { id },
+          include: {
+            orders: {
+              orderBy: { createdAt: 'desc' },
+              take: 20,
+              include: {
+                driver: { select: { firstName: true, lastName: true, employeeId: true } },
+                vehicle: { select: { fleetNumber: true, make: true, model: true, licensePlate: true } },
+              },
+            },
+            _count: { select: { orders: true } },
+            parent: { select: { id: true, companyName: true, accountNumber: true } },
+            children: {
+              select: { id: true, companyName: true, accountNumber: true, division: true, status: true, contactPerson: true, email: true, phone: true },
+              orderBy: { companyName: 'asc' },
+            },
+          },
+        });
+        if (!customer) {
+          return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+        }
+        return customer;
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch customer:', error);
     return NextResponse.json({ error: 'Failed to fetch customer' }, { status: 500 });
@@ -163,6 +177,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     }
 
     const customer = await prisma.customer.update({ where: { id }, data });
+    invalidateApiCacheTags([CACHE_TAG_CUSTOMERS, CACHE_TAG_STATS, CACHE_TAG_ORDERS]);
     return NextResponse.json(customer);
   } catch (error: any) {
     console.error('Failed to update customer:', error);
@@ -194,6 +209,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     }
 
     await prisma.customer.delete({ where: { id } });
+    invalidateApiCacheTags([CACHE_TAG_CUSTOMERS, CACHE_TAG_STATS, CACHE_TAG_ORDERS]);
     return NextResponse.json({ success: true });
   } catch (error: any) {
     if (error?.code === 'P2025') {

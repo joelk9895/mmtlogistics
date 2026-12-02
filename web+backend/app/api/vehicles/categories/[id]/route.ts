@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
+import { CACHE_TAG_CATEGORIES, CACHE_TAG_VEHICLES, invalidateApiCacheTags } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -10,11 +12,27 @@ export async function GET(request: Request, { params }: RouteParams) {
   if (authError) return authError;
   try {
     const { id } = await params;
-    const category = await prisma.vehicleCategory.findUnique({ where: { id } });
-    if (!category) return NextResponse.json({ error: 'Category not found' }, { status: 404 });
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_CATEGORIES, CACHE_TAG_VEHICLES],
+        ttlSeconds: 120,
+        staleWhileRevalidateSeconds: 300,
+      },
+      async () => {
+        const [category, countBySlug] = await Promise.all([
+          prisma.vehicleCategory.findUnique({ where: { id } }),
+          Promise.resolve(0),
+        ]);
+        if (!category) {
+          return NextResponse.json({ error: 'Category not found' }, { status: 404 });
+        }
 
-    const vehicleCount = await prisma.vehicle.count({ where: { vehicleType: category.slug } });
-    return NextResponse.json({ ...category, vehicleCount });
+        const vehicleCount =
+          countBySlug || (await prisma.vehicle.count({ where: { vehicleType: category.slug } }));
+        return { ...category, vehicleCount };
+      }
+    );
   } catch (error) {
     console.error('Category fetch error:', error);
     return NextResponse.json({ error: 'Failed to fetch category' }, { status: 500 });
@@ -127,6 +145,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
         isActive: body.isActive !== undefined ? toBool(body.isActive) : existing.isActive,
       },
     });
+    invalidateApiCacheTags([CACHE_TAG_CATEGORIES, CACHE_TAG_VEHICLES]);
     return NextResponse.json(category);
   } catch (error) {
     console.error('Category update error:', error);
@@ -153,6 +172,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     }
 
     await prisma.vehicleCategory.delete({ where: { id } });
+    invalidateApiCacheTags([CACHE_TAG_CATEGORIES, CACHE_TAG_VEHICLES]);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Category delete error:', error);

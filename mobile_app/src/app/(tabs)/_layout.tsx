@@ -21,14 +21,14 @@ export default function TabLayout() {
         />
       </NativeTabs.Trigger>
 
-      <NativeTabs.Trigger name="allowance">
-        <NativeTabs.Trigger.Label>Allowance</NativeTabs.Trigger.Label>
+      <NativeTabs.Trigger name="maintenance">
+        <NativeTabs.Trigger.Label>Vehicle</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           sf={{
-            default: 'banknote',
-            selected: 'banknote.fill',
+            default: 'wrench.and.screwdriver',
+            selected: 'wrench.and.screwdriver.fill',
           }}
-          src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="wallet" />}
+          src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="construct" />}
         />
       </NativeTabs.Trigger>
 
@@ -40,6 +40,17 @@ export default function TabLayout() {
             selected: 'fuelpump.fill',
           }}
           src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="receipt" />}
+        />
+      </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="allowance">
+        <NativeTabs.Trigger.Label>Allowance</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{
+            default: 'banknote',
+            selected: 'banknote.fill',
+          }}
+          src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="wallet" />}
         />
       </NativeTabs.Trigger>
 

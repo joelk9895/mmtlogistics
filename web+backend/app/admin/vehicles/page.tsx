@@ -2,7 +2,47 @@
 
 import { useState, useEffect, Fragment } from 'react';
 import Link from 'next/link';
+import {
+  AlertTriangle,
+  BarChart3,
+  Calendar,
+  CalendarOff,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  DollarSign,
+  Droplets,
+  FileText,
+  Fuel,
+  Gauge,
+  Landmark,
+  Package,
+  Plus,
+  Search,
+  ShieldAlert,
+  ShoppingCart,
+  Tag,
+  Truck,
+  User,
+  Wrench,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { useKeyboard } from '@/components/KeyboardProvider';
+import {
+  CloseButton,
+  EmptyState,
+  PageHeader,
+  Skeleton,
+  StatCard,
+} from '@/components/ui/AdminPrimitives';
+import {
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+  SHARED_INPUT_CLASS,
+} from '@/lib/ui-styles';
+import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -240,7 +280,7 @@ function Field({ label, required, children }: { label: string; required?: boolea
   );
 }
 
-const inputClass = "w-full bg-[var(--input-bg)] border border-[var(--border)] rounded-md px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)]/40 outline-none focus:border-[var(--accent)] transition-colors";
+const inputClass = SHARED_INPUT_CLASS;
 
 function Badge({ children, color = 'text-[var(--muted)]', bg = 'bg-[var(--surface)]' }: { children: React.ReactNode; color?: string; bg?: string }) {
   return <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${color} ${bg}`}>{children}</span>;
@@ -282,19 +322,6 @@ function formatDate(d: string | null) {
 function formatNumber(n: number | null, suffix = '') {
   if (n === null || n === undefined) return '—';
   return n.toLocaleString() + suffix;
-}
-
-function StatCard({ label, value, sub, icon }: { label: string; value: string; sub?: string; icon: string }) {
-  return (
-    <div className="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4">
-      <div className="flex items-center gap-2 mb-2">
-        <span className="text-lg">{icon}</span>
-        <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">{label}</span>
-      </div>
-      <p className="text-xl font-bold tracking-tight tabular-nums">{value}</p>
-      {sub && <p className="text-xs text-[var(--muted)] mt-1">{sub}</p>}
-    </div>
-  );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -421,7 +448,9 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border)]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-[var(--accent)]/10 flex items-center justify-center text-lg">🚛</div>
+            <div className="w-10 h-10 rounded-lg bg-[var(--accent)]/10 border border-[var(--accent)]/20 flex items-center justify-center">
+              <Truck className="w-5 h-5 text-[var(--accent)]" />
+            </div>
             <div>
               <h2 className="text-lg font-bold tracking-tight">{vehicle.make} {vehicle.model}</h2>
               <div className="flex items-center gap-2 mt-0.5">
@@ -438,7 +467,8 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
               href={`/admin/orders?create=1&vehicleId=${vehicle.id}`}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--foreground)] text-[var(--background)] hover:opacity-90 transition-opacity"
             >
-              + Assign Order
+              <Plus className="w-3.5 h-3.5" />
+              <span>Assign Order</span>
             </Link>
             <Link
               href={`/admin/orders?vehicleId=${vehicle.id}`}
@@ -446,7 +476,7 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
             >
               View Orders
             </Link>
-            <button data-action="close" aria-label="Close" onClick={onClose} className="text-[var(--muted)] hover:text-[var(--foreground)] transition-colors text-xl leading-none ml-2">&times;</button>
+            <CloseButton onClick={onClose} className="ml-1" />
           </div>
         </div>
 
@@ -475,15 +505,18 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
               <div className="space-y-6">
                 {/* Stats Row */}
                 <div className="grid grid-cols-4 gap-4">
-                  <StatCard icon="⏱" label="Odometer" value={formatNumber(vehicle.currentOdometerKm, ' km')} sub={vehicle.lastOdometerUpdate ? `Updated ${formatDate(vehicle.lastOdometerUpdate)}` : undefined} />
-                  <StatCard icon="🔧" label="Maintenance" value={`${maintenance.length}`} sub={`SAR ${totalMaintenanceCost.toLocaleString()} total`} />
-                  <StatCard icon="⛽" label="Fuel" value={`${totalFuelLiters.toLocaleString()} L`} sub={`SAR ${totalFuelCost.toLocaleString()} total`} />
-                  <StatCard icon="📦" label="Orders" value={`${vehicle._count?.orders || 0}`} sub={vehicle.assignedDriver ? `Assigned to ${vehicle.assignedDriver.firstName}` : 'Unassigned'} />
+                  <StatCard icon={<Gauge className="w-4 h-4" />} label="Odometer" value={formatNumber(vehicle.currentOdometerKm, ' km')} sub={vehicle.lastOdometerUpdate ? `Updated ${formatDate(vehicle.lastOdometerUpdate)}` : undefined} />
+                  <StatCard icon={<Wrench className="w-4 h-4" />} label="Maintenance" value={`${maintenance.length}`} sub={`SAR ${totalMaintenanceCost.toLocaleString()} total`} />
+                  <StatCard icon={<Fuel className="w-4 h-4" />} label="Fuel" value={`${totalFuelLiters.toLocaleString()} L`} sub={`SAR ${totalFuelCost.toLocaleString()} total`} />
+                  <StatCard icon={<Package className="w-4 h-4" />} label="Orders" value={`${vehicle._count?.orders || 0}`} sub={vehicle.assignedDriver ? `Assigned to ${vehicle.assignedDriver.firstName}` : 'Unassigned'} />
                 </div>
 
                 {/* Compliance Alerts */}
                 <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-3">⚠ Compliance & Expiry Tracker</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-3 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Compliance & Expiry Tracker</span>
+                  </h3>
                   <div className="grid grid-cols-2 gap-2">
                     <ExpiryIndicator date={vehicle.istimaraExpiry} label="Istimara" />
                     <ExpiryIndicator date={vehicle.insuranceExpiryDate} label="Insurance" />
@@ -532,8 +565,20 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                       <div className="flex justify-between"><span className="text-[var(--muted)]">Istimara No.</span><span className="font-mono text-xs">{vehicle.istimaraNumber || '—'}</span></div>
                       <div className="flex justify-between"><span className="text-[var(--muted)]">Registration City</span><span>{vehicle.registrationCity || '—'}</span></div>
                       <div className="flex justify-between"><span className="text-[var(--muted)]">TGA Card</span><span className="font-mono text-xs">{vehicle.tgaOperationCardNumber || '—'}</span></div>
-                      <div className="flex justify-between"><span className="text-[var(--muted)]">WASEL Tracker</span><span>{vehicle.waselConnected ? '✓ Connected' : '✗ Not connected'}</span></div>
-                      <div className="flex justify-between"><span className="text-[var(--muted)]">Speed Limiter</span><span>{vehicle.speedLimiterInstalled ? `✓ ${vehicle.speedLimitKmh || '—'} km/h` : '✗ Not installed'}</span></div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-[var(--muted)]">WASEL Tracker</span>
+                        <span className={`inline-flex items-center gap-1 ${vehicle.waselConnected ? 'text-emerald-500' : 'text-[var(--muted)]'}`}>
+                          {vehicle.waselConnected ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                          <span>{vehicle.waselConnected ? 'Connected' : 'Not connected'}</span>
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-[var(--muted)]">Speed Limiter</span>
+                        <span className={`inline-flex items-center gap-1 ${vehicle.speedLimiterInstalled ? 'text-emerald-500' : 'text-[var(--muted)]'}`}>
+                          {vehicle.speedLimiterInstalled ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                          <span>{vehicle.speedLimiterInstalled ? `${vehicle.speedLimitKmh || '—'} km/h` : 'Not installed'}</span>
+                        </span>
+                      </div>
                     </div>
 
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] pt-2">Insurance</h3>
@@ -548,7 +593,10 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                 {/* MVPI & Assignment */}
                 <div className="grid grid-cols-2 gap-6">
                   <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">🔍 MVPI (Fahes) Inspection</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2 flex items-center gap-1.5">
+                      <Search className="w-3.5 h-3.5" />
+                      <span>MVPI (Fahes) Inspection</span>
+                    </h3>
                     <div className="space-y-2 text-sm">
                       <div className="flex justify-between"><span className="text-[var(--muted)]">Last Inspection</span><span>{formatDate(vehicle.lastMvpiDate)}</span></div>
                       <div className="flex justify-between"><span className="text-[var(--muted)]">Result</span><span className={vehicle.mvpiResult === 'PASS' ? 'text-emerald-400 font-medium' : vehicle.mvpiResult === 'FAIL' ? 'text-red-400 font-medium' : ''}>{vehicle.mvpiResult || '—'}</span></div>
@@ -556,7 +604,10 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                     </div>
                   </div>
                   <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">👤 Assignment</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2 flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5" />
+                      <span>Assignment</span>
+                    </h3>
                     {vehicle.assignedDriver ? (
                       <div className="space-y-2 text-sm">
                         <div className="flex justify-between">
@@ -577,17 +628,20 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                           <span className="text-[var(--muted)]">Duty Status</span>
                           {vehicle.assignedDriver.leaves && vehicle.assignedDriver.leaves.length > 0 ? (
                             <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                              🏖️ On Leave
+                              <CalendarOff className="w-3 h-3" />
+                              <span>On Leave</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              ● On Duty
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              <span>On Duty</span>
                             </span>
                           )}
                         </div>
                         {vehicle.assignedDriver.leaves && vehicle.assignedDriver.leaves.length > 0 && (
-                          <div className="mt-2 p-2.5 rounded bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
-                            ⚠️ <strong>Primary driver on leave:</strong> Vehicle is temporarily available for a relief driver until primary driver returns.
+                          <div className="mt-2 p-2.5 rounded bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 flex items-start gap-2">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                            <span><strong>Primary driver on leave:</strong> Vehicle is temporarily available for a relief driver until primary driver returns.</span>
                           </div>
                         )}
                       </div>
@@ -599,7 +653,10 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
 
                 {vehicle.notes && (
                   <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">📝 Notes</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Notes</span>
+                    </h3>
                     <p className="text-sm">{vehicle.notes}</p>
                   </div>
                 )}
@@ -612,14 +669,14 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                 <div className="grid grid-cols-3 gap-4">
                   <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="text-lg">🏷️</span>
+                      <Tag className="w-4 h-4 text-[var(--muted)]" />
                       <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">Ownership</span>
                     </div>
                     <p className="text-lg font-bold">{vehicle.ownershipType ? OWNERSHIP_TYPES[vehicle.ownershipType] || vehicle.ownershipType : '—'}</p>
                   </div>
                   <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="text-lg">💰</span>
+                      <DollarSign className="w-4 h-4 text-[var(--muted)]" />
                       <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">Purchase Price</span>
                     </div>
                     <p className="text-lg font-bold tabular-nums">{vehicle.purchasePrice ? `SAR ${vehicle.purchasePrice.toLocaleString()}` : '—'}</p>
@@ -629,7 +686,7 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                   </div>
                   <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="text-lg">📅</span>
+                      <Calendar className="w-4 h-4 text-[var(--muted)]" />
                       <span className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider">Monthly Payment</span>
                     </div>
                     <p className="text-lg font-bold tabular-nums">{vehicle.monthlyPaymentSar ? `SAR ${vehicle.monthlyPaymentSar.toLocaleString()}` : '—'}</p>
@@ -641,7 +698,10 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
 
                 {/* Purchase Details */}
                 <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-3">🛒 Purchase Details</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-3 flex items-center gap-1.5">
+                    <ShoppingCart className="w-3.5 h-3.5" />
+                    <span>Purchase Details</span>
+                  </h3>
                   <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm">
                     <div className="flex justify-between"><span className="text-[var(--muted)]">Purchase Price</span><span className="font-medium tabular-nums">{vehicle.purchasePrice ? `SAR ${vehicle.purchasePrice.toLocaleString()}` : '—'}</span></div>
                     <div className="flex justify-between"><span className="text-[var(--muted)]">Purchase Date</span><span>{formatDate(vehicle.purchaseDate)}</span></div>
@@ -656,7 +716,10 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                 {/* Finance / Lease Terms */}
                 {(vehicle.ownershipType === 'FINANCED' || vehicle.ownershipType === 'LEASED' || vehicle.financeProvider) ? (
                   <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-3">🏦 Finance / Lease Terms</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-3 flex items-center gap-1.5">
+                      <Landmark className="w-3.5 h-3.5" />
+                      <span>Finance / Lease Terms</span>
+                    </h3>
                     <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm">
                       <div className="flex justify-between"><span className="text-[var(--muted)]">Finance Provider</span><span className="font-medium">{vehicle.financeProvider || '—'}</span></div>
                       <div className="flex justify-between"><span className="text-[var(--muted)]">Agreement No.</span><span className="font-mono text-xs">{vehicle.financeAgreementNo || '—'}</span></div>
@@ -731,9 +794,9 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
 
                 {/* Stats */}
                 <div className="grid grid-cols-3 gap-4">
-                  <StatCard icon="🔧" label="Total Records" value={`${maintenance.length}`} />
-                  <StatCard icon="💰" label="Total Cost" value={`SAR ${totalMaintenanceCost.toLocaleString()}`} />
-                  <StatCard icon="📅" label="Last Service" value={maintenance[0] ? formatDate(maintenance[0].scheduledDate || maintenance[0].createdAt) : '—'} />
+                  <StatCard icon={<Wrench className="w-4 h-4" />} label="Total Records" value={`${maintenance.length}`} />
+                  <StatCard icon={<DollarSign className="w-4 h-4" />} label="Total Cost" value={`SAR ${totalMaintenanceCost.toLocaleString()}`} />
+                  <StatCard icon={<Calendar className="w-4 h-4" />} label="Last Service" value={maintenance[0] ? formatDate(maintenance[0].scheduledDate || maintenance[0].createdAt) : '—'} />
                 </div>
 
                 {/* Records Table */}
@@ -808,10 +871,10 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
 
                 {/* Stats */}
                 <div className="grid grid-cols-4 gap-4">
-                  <StatCard icon="⛽" label="Total Fills" value={`${fuelLogs.length}`} />
-                  <StatCard icon="🛢" label="Total Liters" value={`${totalFuelLiters.toLocaleString()} L`} />
-                  <StatCard icon="💰" label="Total Cost" value={`SAR ${totalFuelCost.toLocaleString()}`} />
-                  <StatCard icon="📊" label="Avg Cost/Liter" value={totalFuelLiters > 0 ? `SAR ${(totalFuelCost / totalFuelLiters).toFixed(2)}` : '—'} />
+                  <StatCard icon={<Fuel className="w-4 h-4" />} label="Total Fills" value={`${fuelLogs.length}`} />
+                  <StatCard icon={<Droplets className="w-4 h-4" />} label="Total Liters" value={`${totalFuelLiters.toLocaleString()} L`} />
+                  <StatCard icon={<DollarSign className="w-4 h-4" />} label="Total Cost" value={`SAR ${totalFuelCost.toLocaleString()}`} />
+                  <StatCard icon={<BarChart3 className="w-4 h-4" />} label="Avg Cost/Liter" value={totalFuelLiters > 0 ? `SAR ${(totalFuelCost / totalFuelLiters).toFixed(2)}` : '—'} />
                 </div>
 
                 {/* Logs Table */}
@@ -1031,26 +1094,32 @@ export default function VehiclesPage() {
 
   const [formData, setFormData] = useState(initialForm);
 
-  const fetchVehicles = async () => {
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
+
+  const fetchVehicles = async (signal?: AbortSignal) => {
     try {
       const params = new URLSearchParams();
-      if (searchQuery) params.set('search', searchQuery);
+      if (debouncedSearchQuery) params.set('search', debouncedSearchQuery);
       if (filterStatus) params.set('status', filterStatus);
       if (filterType) params.set('type', filterType);
       if (filterOwnership) params.set('ownership', filterOwnership);
-      const res = await fetch(`/api/vehicles?${params.toString()}`);
+      const res = await fetch(`/api/vehicles?${params.toString()}`, { signal });
       const data = await res.json();
       setVehicles(data);
     } catch (e) {
-      console.error(e);
+      if (!isAbortError(e)) {
+        console.error(e);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   };
 
   const fetchDrivers = async () => {
     try {
-      const res = await fetch('/api/drivers');
+      const res = await fetch('/api/drivers?view=summary');
       const data = await res.json();
       if (Array.isArray(data)) setDrivers(data);
     } catch (e) { console.error(e); }
@@ -1065,11 +1134,17 @@ export default function VehiclesPage() {
   };
 
   useEffect(() => {
-    fetchVehicles();
     fetchDrivers();
     fetchCategories();
   }, []);
-  useEffect(() => { setLoading(true); fetchVehicles(); }, [searchQuery, filterStatus, filterType, filterOwnership]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    fetchVehicles(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [debouncedSearchQuery, filterStatus, filterType, filterOwnership]);
 
   const typeDisplayMap: Record<string, string> = {
     ...VEHICLE_TYPES,
@@ -1164,41 +1239,38 @@ export default function VehiclesPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight mb-1">Fleet Management</h1>
-          <p className="text-sm text-[var(--muted)]">
+      <PageHeader
+        title="Fleet Management"
+        subtitle={
+          <>
             {vehicles.length} vehicles
             {complianceAlerts > 0 && (
               <span className="ml-2 text-amber-400">· {complianceAlerts} compliance alert{complianceAlerts > 1 ? 's' : ''}</span>
             )}
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
+          </>
+        }
+        actions={
           <button
             data-action="create"
             onClick={() => { setIsFormOpen(!isFormOpen); if (isFormOpen) { setEditingId(null); setFormData(initialForm); setFormTab('Identity'); } }}
-            className={`text-sm font-medium px-4 py-2 rounded-md transition-colors duration-150 inline-flex items-center gap-2 ${isFormOpen
-                ? 'bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--border)]'
-                : 'bg-[var(--foreground)] text-[var(--background)] hover:opacity-90'
-              }`}
+            className={isFormOpen ? SECONDARY_BUTTON_CLASS : PRIMARY_BUTTON_CLASS}
           >
-            <span>{isFormOpen ? 'Cancel' : '+ Add Vehicle'}</span>
-            <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--surface)] text-[10px] font-mono border border-[var(--border)] text-[var(--muted)]">N</kbd>
+            {isFormOpen ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            <span>{isFormOpen ? 'Cancel' : 'Add Vehicle'}</span>
+            <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono">N</kbd>
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* ── Fleet Stats ── */}
-      <div className="grid grid-cols-6 gap-3 mb-6">
-        <StatCard icon="🚛" label="Total Fleet" value={`${vehicles.length}`} />
-        <StatCard icon="✓" label="Active" value={`${vehicles.filter(v => v.status === 'ACTIVE').length}`} />
-        <StatCard icon="🔧" label="In Maintenance" value={`${vehicles.filter(v => v.status === 'IN_MAINTENANCE').length}`} />
-        <StatCard icon="⚠" label="Out of Service" value={`${vehicles.filter(v => v.status === 'OUT_OF_SERVICE').length}`} />
-        <StatCard icon="🔴" label="Compliance Alerts" value={`${complianceAlerts}`} />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+        <StatCard icon={<Truck className="w-4 h-4" />} label="Total Fleet" value={`${vehicles.length}`} />
+        <StatCard icon={<CheckCircle2 className="w-4 h-4" />} label="Active" value={`${vehicles.filter(v => v.status === 'ACTIVE').length}`} valueClassName="text-emerald-500" />
+        <StatCard icon={<Wrench className="w-4 h-4" />} label="In Maintenance" value={`${vehicles.filter(v => v.status === 'IN_MAINTENANCE').length}`} valueClassName="text-amber-500" />
+        <StatCard icon={<AlertTriangle className="w-4 h-4" />} label="Out of Service" value={`${vehicles.filter(v => v.status === 'OUT_OF_SERVICE').length}`} valueClassName="text-red-500" />
+        <StatCard icon={<ShieldAlert className="w-4 h-4" />} label="Compliance Alerts" value={`${complianceAlerts}`} valueClassName={complianceAlerts > 0 ? 'text-amber-500' : undefined} />
         <StatCard
-          icon="💳"
+          icon={<CreditCard className="w-4 h-4" />}
           label="Financed / Leased"
           value={`${financedCount}`}
           sub={totalMonthlyCommitment > 0 ? `SAR ${totalMonthlyCommitment.toLocaleString()}/mo` : `${vehicles.filter(v => v.ownershipType === 'OWNED').length} Owned`}
@@ -1245,7 +1317,7 @@ export default function VehiclesPage() {
                   <Field label="Vehicle Type" required>
                     <select value={formData.vehicleType as string} onChange={e => setField('vehicleType', e.target.value)} className={inputClass}>
                       {categories.length > 0
-                        ? categories.map(c => <option key={c.slug} value={c.slug}>{c.icon ? `${c.icon} ` : ''}{c.name}</option>)
+                        ? categories.map(c => <option key={c.slug} value={c.slug}>{c.name}</option>)
                         : Object.entries(VEHICLE_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
                   </Field>
@@ -1259,7 +1331,7 @@ export default function VehiclesPage() {
                         const isOnLeave = Boolean(d.currentLeaves && d.currentLeaves.length > 0);
                         return (
                           <option key={d.id} value={d.id}>
-                            {d.firstName} {d.lastName} ({d.employeeId}){isOnLeave ? ' ⚠️ [ON LEAVE]' : ' ✓'}
+                            {d.firstName} {d.lastName} ({d.employeeId}){isOnLeave ? ' [ON LEAVE]' : ''}
                           </option>
                         );
                       })}
@@ -1568,7 +1640,7 @@ export default function VehiclesPage() {
                   type="submit"
                   data-action="submit"
                   disabled={submitting}
-                  className="bg-[var(--foreground)] text-[var(--background)] text-sm font-medium px-5 py-2 rounded-md hover:opacity-90 transition-opacity disabled:opacity-50 inline-flex items-center gap-2"
+                  className={PRIMARY_BUTTON_CLASS}
                 >
                   <span>{submitting ? 'Saving...' : editingId ? 'Update Vehicle' : 'Register Vehicle'}</span>
                   <kbd className="px-1.5 py-0.5 rounded bg-[var(--background)]/20 text-[10px] font-mono">⌘↵</kbd>
@@ -1582,15 +1654,15 @@ export default function VehiclesPage() {
       {/* ── Search & Filters ── */}
       <div className="flex items-center gap-3 mb-6">
         <div className="flex-1 relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted)]" />
           <input
             data-search-input
             type="text"
             placeholder="Search by fleet number, make, model, plate, or VIN... (Press / to focus)"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            className={`${inputClass} pl-9`}
+            className={`${inputClass} pl-9 pr-8`}
           />
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)] text-xs">⌕</span>
           <kbd className="absolute right-3 top-1/2 -translate-y-1/2 hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[var(--surface)] text-[10px] font-mono border border-[var(--border)] text-[var(--muted)]">/</kbd>
         </div>
         <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className={`${inputClass} w-40`}>
@@ -1600,7 +1672,7 @@ export default function VehiclesPage() {
         <select value={filterType} onChange={e => setFilterType(e.target.value)} className={`${inputClass} w-44`}>
           <option value="">All Types</option>
           {categories.length > 0
-            ? categories.map(c => <option key={c.slug} value={c.slug}>{c.icon ? `${c.icon} ` : ''}{c.name}</option>)
+            ? categories.map(c => <option key={c.slug} value={c.slug}>{c.name}</option>)
             : Object.entries(VEHICLE_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select value={filterOwnership} onChange={e => setFilterOwnership(e.target.value)} className={`${inputClass} w-40`}>
@@ -1627,9 +1699,43 @@ export default function VehiclesPage() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-[var(--muted)]">Loading fleet data...</td></tr>
+              Array.from({ length: 4 }).map((_, index) => (
+                <tr key={index} className="border-b border-[var(--border)] last:border-0">
+                  <td className="px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="w-8 h-8 rounded-md" />
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-3 w-20" />
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-4 w-20" /></td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-4 w-24" /></td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-4 w-16" /></td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-5 w-16" /></td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-4 w-28" /></td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-4 w-16" /></td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-4 w-16 ml-auto" /></td>
+                  <td className="px-4 py-3.5"><Skeleton className="h-6 w-20 ml-auto" /></td>
+                </tr>
+              ))
             ) : vehicles.length === 0 ? (
-              <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-[var(--muted)]">No vehicles found. Click &quot;Add Vehicle&quot; to register your first vehicle.</td></tr>
+              <tr>
+                <td colSpan={9} className="p-6">
+                  <EmptyState
+                    icon={<Truck className="w-5 h-5" />}
+                    title="No vehicles registered"
+                    description="Add trucks, vans, or trailers to track Istimara, MVPI, fuel logs, and driver assignments."
+                    action={
+                      <button type="button" onClick={() => setIsFormOpen(true)} className={PRIMARY_BUTTON_CLASS}>
+                        <Plus className="w-4 h-4" />
+                        <span>Add Vehicle</span>
+                      </button>
+                    }
+                  />
+                </td>
+              </tr>
             ) : (
               vehicles.map((vehicle, i) => {
                 const isFocused = focusedRowIndex === i;
@@ -1697,10 +1803,14 @@ export default function VehiclesPage() {
                           </span>
                           {vehicle.assignedDriver.leaves && vehicle.assignedDriver.leaves.length > 0 ? (
                             <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 font-semibold" title="Driver is currently away on leave">
-                              🏖️ On Leave
+                              <CalendarOff className="w-3 h-3" />
+                              <span>On Leave</span>
                             </span>
                           ) : (
-                            <span className="text-[10px] text-emerald-400 font-medium">● Dedicated Driver</span>
+                            <span className="inline-flex items-center gap-1.5 text-[10px] text-emerald-400 font-medium">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              <span>Dedicated Driver</span>
+                            </span>
                           )}
                         </div>
                       ) : (

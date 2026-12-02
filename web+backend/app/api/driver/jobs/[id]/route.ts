@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  CACHE_TAG_CUSTOMERS,
+  CACHE_TAG_DRIVERS,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_ORDERS,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VENDORS,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
 
 export async function PATCH(
   request: Request,
@@ -139,6 +148,15 @@ export async function PATCH(
         locations: { orderBy: { sequence: 'asc' } },
       },
     });
+
+    invalidateApiCacheTags([
+      CACHE_TAG_ORDERS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVERS,
+      CACHE_TAG_CUSTOMERS,
+      CACHE_TAG_VENDORS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
 
     return NextResponse.json({ success: true, order: updated });
   } catch (error) {

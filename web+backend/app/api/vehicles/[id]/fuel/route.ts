@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
+import { CACHE_TAG_DRIVER_ALL, CACHE_TAG_VEHICLES, invalidateApiCacheTags } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -9,11 +11,19 @@ export async function GET(request: Request, { params }: RouteParams) {
   if (authError) return authError;
   try {
     const { id } = await params;
-    const logs = await prisma.fuelLog.findMany({
-      where: { vehicleId: id },
-      orderBy: { date: 'desc' },
-    });
-    return NextResponse.json(logs);
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_VEHICLES],
+        ttlSeconds: 30,
+        staleWhileRevalidateSeconds: 60,
+      },
+      async () =>
+        prisma.fuelLog.findMany({
+          where: { vehicleId: id },
+          orderBy: { date: 'desc' },
+        })
+    );
   } catch (error) {
     console.error('Fuel log fetch error:', error);
     return NextResponse.json({ error: 'Failed to fetch fuel logs' }, { status: 500 });
@@ -59,6 +69,8 @@ export async function POST(request: Request, { params }: RouteParams) {
         },
       });
     }
+
+    invalidateApiCacheTags([CACHE_TAG_VEHICLES, CACHE_TAG_DRIVER_ALL]);
 
     return NextResponse.json(log, { status: 201 });
   } catch (error) {

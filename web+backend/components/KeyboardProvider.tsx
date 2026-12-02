@@ -2,6 +2,9 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
+import { Keyboard } from 'lucide-react';
+import { CloseButton } from '@/components/ui/AdminPrimitives';
+import { isEditableKeyboardTarget } from '@/lib/keyboard';
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -109,11 +112,11 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border)]">
           <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 rounded-lg bg-[var(--accent)]/10 flex items-center justify-center">
-              <span className="text-[var(--accent)] text-xs font-bold">⌨</span>
+              <Keyboard className="w-4 h-4 text-[var(--accent)]" />
             </div>
             <h2 className="text-sm font-semibold">Keyboard Shortcuts</h2>
           </div>
-          <button data-action="close" aria-label="Close" onClick={onClose} className="text-[var(--muted)] hover:text-[var(--foreground)] transition-colors text-lg">×</button>
+          <CloseButton onClick={onClose} />
         </div>
         <div className="grid grid-cols-3 gap-8 p-6">
           <Section title="Global" shortcuts={GLOBAL_SHORTCUTS} />
@@ -156,9 +159,8 @@ export default function KeyboardProvider({ children }: { children: React.ReactNo
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      const tagName = target.tagName.toLowerCase();
-      const isInput = tagName === 'input' || tagName === 'textarea' || tagName === 'select' || target.isContentEditable;
+      const target = e.target;
+      const isInput = isEditableKeyboardTarget(target);
 
       // Cmd+Enter or Ctrl+Enter submits active form / modal
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -202,7 +204,7 @@ export default function KeyboardProvider({ children }: { children: React.ReactNo
         }
 
         // Blur input if currently focused
-        if (isInput) {
+        if (isInput && target instanceof HTMLElement) {
           target.blur();
           return;
         }

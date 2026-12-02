@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  buildDriverCacheTag,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
 
 export async function PATCH(request: Request) {
   try {
@@ -47,6 +53,8 @@ export async function PATCH(request: Request) {
       },
     });
 
+    invalidateApiCacheTags([buildDriverCacheTag(driverId), CACHE_TAG_DRIVER_ALL, CACHE_TAG_VEHICLES]);
+
     return NextResponse.json({
       success: true,
       currentOdometerKm: updatedVehicle.currentOdometerKm,
@@ -58,4 +66,3 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
-

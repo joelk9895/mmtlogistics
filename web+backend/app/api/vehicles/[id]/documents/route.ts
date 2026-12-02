@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
+import { CACHE_TAG_DRIVER_ALL, CACHE_TAG_VEHICLES, invalidateApiCacheTags } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -9,11 +11,19 @@ export async function GET(request: Request, { params }: RouteParams) {
   if (authError) return authError;
   try {
     const { id } = await params;
-    const docs = await prisma.vehicleDocument.findMany({
-      where: { vehicleId: id },
-      orderBy: { createdAt: 'desc' },
-    });
-    return NextResponse.json(docs);
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_VEHICLES],
+        ttlSeconds: 30,
+        staleWhileRevalidateSeconds: 60,
+      },
+      async () =>
+        prisma.vehicleDocument.findMany({
+          where: { vehicleId: id },
+          orderBy: { createdAt: 'desc' },
+        })
+    );
   } catch (error) {
     console.error('Document fetch error:', error);
     return NextResponse.json({ error: 'Failed to fetch documents' }, { status: 500 });
@@ -40,6 +50,8 @@ export async function POST(request: Request, { params }: RouteParams) {
         notes: body.notes || null,
       },
     });
+
+    invalidateApiCacheTags([CACHE_TAG_VEHICLES, CACHE_TAG_DRIVER_ALL]);
 
     return NextResponse.json(doc, { status: 201 });
   } catch (error) {

@@ -49,6 +49,9 @@ model DriverLeave {
   status    LeaveStatus @default(PENDING)
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
+
+  @@index([status, createdAt])
+  @@index([driverId, status, startDate, endDate])
 }
 
 // ─── Driver Enums ────────────────────────────────────────
@@ -233,6 +236,9 @@ model Driver {
   primaryVehicle Vehicle? @relation("PrimaryVehicle")
   expenses       DriverExpense[]
   documents      DriverDocument[]
+
+  @@index([status, lastLocationUpdate])
+  @@index([createdAt])
 }
 
 enum ExpenseCategory {
@@ -267,6 +273,10 @@ model DriverExpense {
   receiptUrl  String?         // Uploaded receipt image or document
   date        DateTime        @default(now())
   status      ExpenseStatus   @default(PENDING)
+
+  @@index([status, createdAt])
+  @@index([driverId, date])
+  @@index([orderId])
 }
 
 enum DriverDocType {
@@ -295,6 +305,8 @@ model DriverDocument {
   issueDate   DateTime?
   expiryDate  DateTime?
   notes       String?
+
+  @@index([driverId])
 }
 
 // Singleton record for organization-wide operating defaults.
@@ -552,6 +564,10 @@ model Vehicle {
   fuelLogs            FuelLog[]
   vehicleDocuments    VehicleDocument[]
   inspections         VehicleInspection[]
+
+  @@index([status, createdAt])
+  @@index([vehicleType])
+  @@index([ownershipType])
 }
 
 // ─── Maintenance Records ────────────────────────────────────
@@ -589,6 +605,10 @@ model MaintenanceRecord {
   nextServiceKm   Float?
 
   notes String?
+
+  @@index([vehicleId, createdAt])
+  @@index([status, scheduledDate])
+  @@index([type])
 }
 
 // ─── Fuel Logs ────────────────────────────────────
@@ -611,6 +631,8 @@ model FuelLog {
   fullTank     Boolean  @default(true)
 
   notes String?
+
+  @@index([vehicleId, date])
 }
 
 // ─── Vehicle Documents ────────────────────────────────────
@@ -632,6 +654,8 @@ model VehicleDocument {
   referenceNo  String?               // Document reference number
 
   notes String?
+
+  @@index([vehicleId, expiryDate])
 }
 
 // ─── Vehicle Inspections (pre-trip / post-trip) ────────────
@@ -654,6 +678,8 @@ model VehicleInspection {
   odometerKm     Float?
 
   notes String?
+
+  @@index([vehicleId, createdAt])
 }
 
 enum CustomerStatus {
@@ -804,6 +830,9 @@ model Customer {
   // ── Relations ──
   orders Order[]
   user   User?
+
+  @@index([status, createdAt])
+  @@index([parentId])
 }
 
 enum OrderStatus {
@@ -854,6 +883,7 @@ model OrderLocation {
   updatedAt         DateTime      @updatedAt
   
   @@unique([orderId, sequence])
+  @@index([orderId, type])
 }
 
 model Order {
@@ -929,6 +959,9 @@ model Order {
   assignedVehicleId String?
   vehicle           Vehicle?    @relation(fields: [assignedVehicleId], references: [id])
   
+  vendorId          String?
+  vendor            Vendor?     @relation(fields: [vendorId], references: [id])
+  
   status            OrderStatus @default(PENDING)
   notes             String?     @db.Text
   handledBy         String?
@@ -941,4 +974,64 @@ model Order {
   
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
+
+  @@index([status, createdAt])
+  @@index([customerId, createdAt])
+  @@index([assignedDriverId, status])
+  @@index([assignedVehicleId, status])
+  @@index([vendorId, createdAt])
+  @@index([createdAt])
+}
+
+enum VendorStatus {
+  ACTIVE
+  INACTIVE
+  ON_HOLD
+  BLACKLISTED
+  PENDING_VERIFICATION
+}
+
+model Vendor {
+  id                     String       @id @default(uuid())
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  vendorCode             String       @unique
+  name                   String
+  nameAr                 String?
+  tradeName              String?
+  status                 VendorStatus @default(ACTIVE)
+  rating                 Float?       @default(5.0)
+  crNumber               String?      @unique
+  crExpiryDate           DateTime?
+  transportLicenseNumber String?
+  transportLicenseExpiry DateTime?
+  vatNumber              String?      @unique
+  vatTreatment           String?
+  nationalAddress        String?
+  contactPerson          String
+  contactTitle           String?
+  phone                  String
+  alternatePhone         String?
+  whatsapp               String?
+  email                  String?
+  website                String?
+  address                String?
+  city                   String?
+  region                 String?
+  postalCode             String?
+  country                String?      @default("SA")
+  fleetSize              Int?         @default(0)
+  vehicleTypesOffered    String?
+  serviceRegions         String?
+  paymentTerms           PaymentTerms @default(NET_30)
+  currency               String       @default("SAR")
+  bankName               String?
+  ibanNumber             String?
+  beneficiaryName        String?
+  contractStartDate      DateTime?
+  contractEndDate        DateTime?
+  notes                  String?      @db.Text
+  orders                 Order[]
+
+  @@index([status, createdAt])
 }

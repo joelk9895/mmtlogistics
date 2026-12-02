@@ -3,27 +3,31 @@ import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import { leaveBalance, leaveDaysInYear } from '@/lib/leave-balance';
 import { getPlatformSettings } from '@/lib/platform-settings';
+import { buildYearLeaveWindow, summarizeStatusCounts } from '@/lib/admin-stats';
+import { CACHE_TAG_STATS } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request) {
   const authError = await authenticate(request);
   if (authError) return authError;
 
   try {
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_STATS],
+        ttlSeconds: 15,
+        staleWhileRevalidateSeconds: 30,
+      },
+      async () => {
     const currentYear = new Date().getUTCFullYear();
+    const { yearStart, yearEnd } = buildYearLeaveWindow(currentYear);
 
     const [
-      totalDrivers,
-      activeDrivers,
-      totalVehicles,
-      activeVehicles,
-      vehiclesInMaintenance,
-      totalCustomers,
-      activeCustomers,
-      totalOrders,
-      pendingOrders,
-      inTransitOrders,
-      deliveredOrders,
-      cancelledOrders,
+      driverGroups,
+      vehicleGroups,
+      customerGroups,
+      orderGroups,
       recentOrders,
       pendingLeavesCount,
       pendingExpensesCount,
@@ -34,18 +38,10 @@ export async function GET(request: Request) {
       pendingMaintenance,
       settings,
     ] = await Promise.all([
-      prisma.driver.count(),
-      prisma.driver.count({ where: { status: 'ACTIVE' } }),
-      prisma.vehicle.count(),
-      prisma.vehicle.count({ where: { status: 'ACTIVE' } }),
-      prisma.vehicle.count({ where: { status: 'IN_MAINTENANCE' } }),
-      prisma.customer.count(),
-      prisma.customer.count({ where: { status: 'ACTIVE' } }),
-      prisma.order.count(),
-      prisma.order.count({ where: { status: 'PENDING' } }),
-      prisma.order.count({ where: { status: 'IN_TRANSIT' } }),
-      prisma.order.count({ where: { status: 'DELIVERED' } }),
-      prisma.order.count({ where: { status: 'CANCELLED' } }),
+      prisma.driver.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.vehicle.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.customer.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
       prisma.order.findMany({
         take: 8,
         orderBy: { createdAt: 'desc' },
@@ -83,6 +79,11 @@ export async function GET(request: Request) {
               annualLeaveAllowance: true,
               usePlatformLeaveAllowance: true,
               leaves: {
+                where: {
+                  status: 'APPROVED',
+                  endDate: { gte: yearStart },
+                  startDate: { lte: yearEnd },
+                },
                 select: {
                   startDate: true,
                   endDate: true,
@@ -146,107 +147,122 @@ export async function GET(request: Request) {
       getPlatformSettings(),
     ]);
 
-    const formattedLeaves = pendingLeaves.map((l) => {
-      const allowance = l.driver.usePlatformLeaveAllowance
+    const driverSummary = summarizeStatusCounts(driverGroups);
+    const vehicleSummary = summarizeStatusCounts(vehicleGroups);
+    const customerSummary = summarizeStatusCounts(customerGroups);
+    const orderSummary = summarizeStatusCounts(orderGroups);
+
+    const formattedLeaves = pendingLeaves.map((leaveItem) => {
+      const allowance = leaveItem.driver.usePlatformLeaveAllowance
         ? settings.defaultAnnualLeaveDays
-        : (l.driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays);
-      const balance = leaveBalance(l.driver.leaves, allowance, currentYear);
-      const days = leaveDaysInYear(l, currentYear);
+        : (leaveItem.driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays);
+      const balance = leaveBalance(leaveItem.driver.leaves, allowance, currentYear);
+      const days = leaveDaysInYear(leaveItem, currentYear);
 
       return {
-        id: l.id,
+        id: leaveItem.id,
         type: 'LEAVE' as const,
-        status: l.status,
-        createdAt: l.createdAt,
+        status: leaveItem.status,
+        createdAt: leaveItem.createdAt,
         driver: {
-          id: l.driver.id,
-          name: `${l.driver.firstName} ${l.driver.lastName}`,
-          employeeId: l.driver.employeeId,
-          phone: l.driver.phone,
-          profilePhotoUrl: l.driver.profilePhotoUrl,
+          id: leaveItem.driver.id,
+          name: `${leaveItem.driver.firstName} ${leaveItem.driver.lastName}`,
+          employeeId: leaveItem.driver.employeeId,
+          phone: leaveItem.driver.phone,
+          profilePhotoUrl: leaveItem.driver.profilePhotoUrl,
         },
         leaveDetails: {
-          startDate: l.startDate,
-          endDate: l.endDate,
+          startDate: leaveItem.startDate,
+          endDate: leaveItem.endDate,
           daysCount: days,
-          reason: l.reason,
+          reason: leaveItem.reason,
           remainingAllowance: balance.remaining,
           totalAllowance: balance.allowance,
         },
       };
     });
 
-    const formattedExpenses = pendingExpenses.map((e) => ({
-      id: e.id,
+    const formattedExpenses = pendingExpenses.map((expense) => ({
+      id: expense.id,
       type: 'EXPENSE' as const,
-      status: e.status,
-      createdAt: e.createdAt,
+      status: expense.status,
+      createdAt: expense.createdAt,
       driver: {
-        id: e.driver.id,
-        name: `${e.driver.firstName} ${e.driver.lastName}`,
-        employeeId: e.driver.employeeId,
-        phone: e.driver.phone,
-        profilePhotoUrl: e.driver.profilePhotoUrl,
+        id: expense.driver.id,
+        name: `${expense.driver.firstName} ${expense.driver.lastName}`,
+        employeeId: expense.driver.employeeId,
+        phone: expense.driver.phone,
+        profilePhotoUrl: expense.driver.profilePhotoUrl,
       },
       expenseDetails: {
-        category: e.category,
-        amount: e.amount,
-        description: e.description,
-        receiptUrl: e.receiptUrl,
-        date: e.date,
-        orderId: e.orderId,
-        trackingNumber: e.order?.trackingNumber || null,
+        category: expense.category,
+        amount: expense.amount,
+        description: expense.description,
+        receiptUrl: expense.receiptUrl,
+        date: expense.date,
+        orderId: expense.orderId,
+        trackingNumber: expense.order?.trackingNumber || null,
       },
     }));
 
-    const formattedMaintenance = pendingMaintenance.map((m) => ({
-      id: m.id,
+    const formattedMaintenance = pendingMaintenance.map((record) => ({
+      id: record.id,
       type: 'MAINTENANCE' as const,
-      status: m.status,
-      createdAt: m.createdAt,
-      driver: m.vehicle.assignedDriver
+      status: record.status,
+      createdAt: record.createdAt,
+      driver: record.vehicle.assignedDriver
         ? {
-            id: m.vehicle.assignedDriver.id,
-            name: `${m.vehicle.assignedDriver.firstName} ${m.vehicle.assignedDriver.lastName}`,
-            employeeId: m.vehicle.assignedDriver.employeeId,
-            phone: m.vehicle.assignedDriver.phone,
-            profilePhotoUrl: m.vehicle.assignedDriver.profilePhotoUrl,
+            id: record.vehicle.assignedDriver.id,
+            name: `${record.vehicle.assignedDriver.firstName} ${record.vehicle.assignedDriver.lastName}`,
+            employeeId: record.vehicle.assignedDriver.employeeId,
+            phone: record.vehicle.assignedDriver.phone,
+            profilePhotoUrl: record.vehicle.assignedDriver.profilePhotoUrl,
           }
         : {
-            id: m.vehicle.id,
-            name: `${m.vehicle.make} ${m.vehicle.model}`,
-            employeeId: m.vehicle.fleetNumber,
-            phone: m.vehicle.licensePlate,
-            profilePhotoUrl: m.vehicle.photoUrl,
+            id: record.vehicle.id,
+            name: `${record.vehicle.make} ${record.vehicle.model}`,
+            employeeId: record.vehicle.fleetNumber,
+            phone: record.vehicle.licensePlate,
+            profilePhotoUrl: record.vehicle.photoUrl,
           },
       maintenanceDetails: {
-        vehicleId: m.vehicle.id,
-        vehicleName: `${m.vehicle.make} ${m.vehicle.model}`,
-        fleetNumber: m.vehicle.fleetNumber,
-        licensePlate: m.vehicle.licensePlate,
-        maintenanceType: m.type,
-        title: m.title,
-        description: m.description,
-        odometerAtService: m.odometerAtService,
-        scheduledDate: m.scheduledDate,
-        notes: m.notes,
+        vehicleId: record.vehicle.id,
+        vehicleName: `${record.vehicle.make} ${record.vehicle.model}`,
+        fleetNumber: record.vehicle.fleetNumber,
+        licensePlate: record.vehicle.licensePlate,
+        maintenanceType: record.type,
+        title: record.title,
+        description: record.description,
+        odometerAtService: record.odometerAtService,
+        scheduledDate: record.scheduledDate,
+        notes: record.notes,
       },
     }));
 
     const unifiedRequests = [...formattedLeaves, ...formattedExpenses, ...formattedMaintenance].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      (first, second) => new Date(second.createdAt).getTime() - new Date(first.createdAt).getTime()
     );
 
-    return NextResponse.json({
-      drivers: { total: totalDrivers, active: activeDrivers },
-      vehicles: { total: totalVehicles, active: activeVehicles, inMaintenance: vehiclesInMaintenance },
-      customers: { total: totalCustomers, active: activeCustomers },
+    return {
+      drivers: {
+        total: driverSummary.total,
+        active: driverSummary.byStatus.ACTIVE ?? 0,
+      },
+      vehicles: {
+        total: vehicleSummary.total,
+        active: vehicleSummary.byStatus.ACTIVE ?? 0,
+        inMaintenance: vehicleSummary.byStatus.IN_MAINTENANCE ?? 0,
+      },
+      customers: {
+        total: customerSummary.total,
+        active: customerSummary.byStatus.ACTIVE ?? 0,
+      },
       orders: {
-        total: totalOrders,
-        pending: pendingOrders,
-        inTransit: inTransitOrders,
-        delivered: deliveredOrders,
-        cancelled: cancelledOrders,
+        total: orderSummary.total,
+        pending: orderSummary.byStatus.PENDING ?? 0,
+        inTransit: orderSummary.byStatus.IN_TRANSIT ?? 0,
+        delivered: orderSummary.byStatus.DELIVERED ?? 0,
+        cancelled: orderSummary.byStatus.CANCELLED ?? 0,
       },
       recentOrders,
       requests: {
@@ -257,7 +273,9 @@ export async function GET(request: Request) {
         pendingExpensesAmount: pendingExpensesSum._sum.amount || 0,
         items: unifiedRequests,
       },
-    });
+    };
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch admin stats:', error);
     return NextResponse.json({ error: 'Failed to fetch stats' }, { status: 500 });

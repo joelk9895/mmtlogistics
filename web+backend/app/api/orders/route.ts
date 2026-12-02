@@ -2,17 +2,78 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import type { Prisma } from '@prisma/client';
+import {
+  CACHE_TAG_CUSTOMERS,
+  CACHE_TAG_DRIVERS,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_ORDERS,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VENDORS,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request) {
   const authError = await authenticate(request);
   if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id') || '';
+    const isSummary = searchParams.get('summary') === 'true';
+    const rawLimit = searchParams.get('limit');
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : NaN;
+    const take = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 500) : undefined;
+
+    const relationInclude = {
+      customer: { select: { id: true, companyName: true, accountNumber: true, email: true, phone: true } },
+      driver: { select: { id: true, firstName: true, lastName: true, phone: true, employeeId: true, iqamaNumber: true, nationalIdNumber: true } },
+      vehicle: { select: { id: true, licensePlate: true, vehicleType: true, fleetNumber: true, make: true, model: true } },
+      vendor: { select: { id: true, name: true, nameAr: true, vendorCode: true, phone: true, vehicleTypesOffered: true, fleetSize: true, status: true } },
+      locations: {
+        orderBy: { sequence: 'asc' as const },
+        ...(isSummary
+          ? {
+              select: {
+                id: true,
+                type: true,
+                sequence: true,
+                address: true,
+                city: true,
+                scheduledDate: true,
+                actualDate: true,
+                contactName: true,
+                contactPhone: true,
+              },
+            }
+          : {}),
+      },
+    };
+
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_ORDERS],
+        ttlSeconds: 15,
+        staleWhileRevalidateSeconds: 30,
+      },
+      async () => {
+    if (id) {
+      const order = await prisma.order.findUnique({
+        where: { id },
+        include: relationInclude,
+      });
+      if (!order) {
+        return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+      }
+      return order;
+    }
+
     const search = searchParams.get('search') || '';
     const status = searchParams.get('status') || '';
     const customerId = searchParams.get('customerId') || '';
     const driverId = searchParams.get('driverId') || '';
     const vehicleId = searchParams.get('vehicleId') || '';
+    const vendorId = searchParams.get('vendorId') || '';
     
     const where: any = {};
     if (search) {
@@ -29,26 +90,92 @@ export async function GET(request: Request) {
         { externalVehicleNumber: { contains: search, mode: 'insensitive' } },
         { pickupLocation: { contains: search, mode: 'insensitive' } },
         { dropoffLocation: { contains: search, mode: 'insensitive' } },
-        { customer: { companyName: { contains: search, mode: 'insensitive' } } }
+        { customer: { companyName: { contains: search, mode: 'insensitive' } } },
+        { vendor: { name: { contains: search, mode: 'insensitive' } } },
+        { vendor: { vendorCode: { contains: search, mode: 'insensitive' } } }
       ];
     }
     if (status) where.status = status;
     if (customerId) where.customerId = customerId;
     if (driverId) where.assignedDriverId = driverId;
     if (vehicleId) where.assignedVehicleId = vehicleId;
+    if (vendorId) where.vendorId = vendorId;
+
+    if (isSummary) {
+      const orders = await prisma.order.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        ...(take ? { take } : {}),
+        select: {
+          id: true,
+          trackingNumber: true,
+          customerId: true,
+          customerPoNumber: true,
+          referenceNumber: true,
+          waybillNumber: true,
+          deliveryNoteNumber: true,
+          invoiceNumber: true,
+          rfqNumber: true,
+          division: true,
+          brand: true,
+          requestedBy: true,
+          requestedDate: true,
+          orderDate: true,
+          scheduledPickup: true,
+          scheduledDelivery: true,
+          actualPickup: true,
+          actualDelivery: true,
+          unloadingFinishedAt: true,
+          deliveryDurationHours: true,
+          transitTime: true,
+          pickupLocation: true,
+          pickupCity: true,
+          dropoffLocation: true,
+          dropoffCity: true,
+          serviceProvider: true,
+          serviceProviderName: true,
+          externalDriverName: true,
+          externalVehicleNumber: true,
+          externalVehicleType: true,
+          waitingLabor: true,
+          deliveryStatus: true,
+          receiver: true,
+          podStatus: true,
+          cargoDescription: true,
+          cargoType: true,
+          weightKg: true,
+          volumeCbm: true,
+          pallets: true,
+          totalAmount: true,
+          costAmount: true,
+          driverTa: true,
+          tripCost: true,
+          currency: true,
+          paymentStatus: true,
+          assignedDriverId: true,
+          assignedVehicleId: true,
+          vendorId: true,
+          status: true,
+          handledBy: true,
+          confirmedBy: true,
+          auditPro: true,
+          createdAt: true,
+          updatedAt: true,
+          ...relationInclude,
+        },
+      });
+      return orders;
+    }
 
     const orders = await prisma.order.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      include: {
-        customer: { select: { id: true, companyName: true, accountNumber: true, email: true, phone: true } },
-        driver: { select: { id: true, firstName: true, lastName: true, phone: true } },
-        vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
-
-        locations: { orderBy: { sequence: 'asc' } },
-      }
+      ...(take ? { take } : {}),
+      include: relationInclude,
     });
-    return NextResponse.json(orders);
+    return orders;
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch orders:', error);
     return NextResponse.json({ error: 'Failed to fetch orders' }, { status: 500 });
@@ -256,6 +383,7 @@ export async function POST(request: Request) {
       // Dispatch
       assignedDriverId: isCompanyFleet ? body.assignedDriverId || null : null,
       assignedVehicleId: isCompanyFleet ? body.assignedVehicleId || null : null,
+      vendorId: isCompanyFleet ? null : (body.vendorId || null),
       status: body.status || 'PENDING',
       notes: body.notes || null,
     };
@@ -299,6 +427,14 @@ export async function POST(request: Request) {
         locations: true,
       }
     });
+    invalidateApiCacheTags([
+      CACHE_TAG_ORDERS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVERS,
+      CACHE_TAG_CUSTOMERS,
+      CACHE_TAG_VENDORS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
     return NextResponse.json(order, { status: 201 });
   } catch (error) {
     console.error('Failed to create order:', error);
@@ -364,6 +500,14 @@ export async function PATCH(request: Request) {
 
     if (updates.assignedDriverId !== undefined) data.assignedDriverId = isCompanyFleet ? (updates.assignedDriverId || null) : null;
     if (updates.assignedVehicleId !== undefined) data.assignedVehicleId = isCompanyFleet ? (updates.assignedVehicleId || null) : null;
+    if (updates.vendorId !== undefined) data.vendorId = isCompanyFleet ? null : (updates.vendorId || null);
+    if (updates.serviceProvider === 'COMPANY') {
+      data.vendorId = null;
+      data.serviceProviderName = null;
+      data.externalDriverName = null;
+      data.externalVehicleNumber = null;
+      data.externalVehicleType = null;
+    }
 
     // Financial fields
     if (updates.totalAmount !== undefined) data.totalAmount = asOptionalNumber(updates.totalAmount);
@@ -464,6 +608,14 @@ export async function PATCH(request: Request) {
         locations: { orderBy: { sequence: 'asc' } },
       },
     });
+    invalidateApiCacheTags([
+      CACHE_TAG_ORDERS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVERS,
+      CACHE_TAG_CUSTOMERS,
+      CACHE_TAG_VENDORS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
     return NextResponse.json(order);
   } catch (error) {
     console.error('Failed to update order:', error);

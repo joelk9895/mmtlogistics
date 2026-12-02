@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -24,6 +24,9 @@ import {
   Receipt,
   Car
 } from 'lucide-react';
+import { CloseButton, PageHeader } from '@/components/ui/AdminPrimitives';
+import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SHARED_INPUT_CLASS } from '@/lib/ui-styles';
+import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
 
 /* ─── Types ─── */
 
@@ -230,35 +233,48 @@ function MaintenanceContent() {
   const [completeNotes, setCompleteNotes] = useState('');
   const [completeSubmitting, setCompleteSubmitting] = useState(false);
 
-  // Fetch Maintenance Records & Stats
-  const fetchData = useCallback(() => {
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
+  const vehiclesLoadedRef = useRef(false);
+
+  const fetchData = useCallback((signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (statusFilter !== 'ALL') params.set('status', statusFilter);
     if (typeFilter !== 'ALL') params.set('type', typeFilter);
     if (vehicleFilter !== 'ALL') params.set('vehicleId', vehicleFilter);
-    if (searchQuery.trim()) params.set('search', searchQuery.trim());
+    if (debouncedSearchQuery.trim()) params.set('search', debouncedSearchQuery.trim());
+    if (vehiclesLoadedRef.current) params.set('includeVehicles', 'false');
 
-    fetch(`/api/admin/maintenance?${params.toString()}`)
+    fetch(`/api/admin/maintenance?${params.toString()}`, { signal })
       .then((res) => {
         if (!res.ok) throw new Error('Failed to fetch maintenance records');
         return res.json();
       })
       .then((data) => {
         setRecords(data.records || []);
-        setVehicles(data.vehicles || []);
+        if (Array.isArray(data.vehicles) && (data.vehicles.length > 0 || !vehiclesLoadedRef.current)) {
+          setVehicles(data.vehicles);
+          vehiclesLoadedRef.current = true;
+        }
         if (data.summary) setSummary(data.summary);
         if (data.costByType) setCostByType(data.costByType);
         setLoading(false);
       })
       .catch((err: unknown) => {
+        if (isAbortError(err)) {
+          return;
+        }
         console.error(err);
         setError(err instanceof Error ? err.message : 'Error fetching maintenance records');
         setLoading(false);
       });
-  }, [statusFilter, typeFilter, vehicleFilter, searchQuery]);
+  }, [statusFilter, typeFilter, vehicleFilter, debouncedSearchQuery]);
 
   useEffect(() => {
-    fetchData();
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    return () => {
+      controller.abort();
+    };
   }, [fetchData]);
 
   // Synchronous form calculation handlers
@@ -482,42 +498,23 @@ function MaintenanceContent() {
 
   return (
     <div className="flex-1 p-6 max-w-7xl mx-auto space-y-6">
-      {/* ── Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
-              Fleet Operations
-            </span>
-            <span className="text-[var(--border)]">•</span>
-            <span className="text-xs text-[var(--muted)]">Vehicle Health & Cost Control</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--foreground)] flex items-center gap-2.5">
-            <Wrench className="w-6 h-6 text-[var(--accent)]" />
-            Fleet Maintenance & Cost Management
-          </h1>
-          <p className="text-sm text-[var(--muted)] mt-0.5">
-            Track work orders, workshop invoices, parts warranties, and vehicle lifecycle costs in SAR.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <Link
-            href="/admin/vehicles"
-            className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--surface)] transition-colors flex items-center gap-1.5"
-          >
-            <Truck className="w-3.5 h-3.5 text-[var(--muted)]" />
-            View Fleet
-          </Link>
-          <button
-            onClick={handleOpenCreateModal}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent)] text-white hover:opacity-90 shadow-sm transition-all flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            Schedule Maintenance
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Fleet Operations · Vehicle Health & Cost Control"
+        title="Fleet Maintenance & Cost Management"
+        subtitle="Track work orders, workshop invoices, parts warranties, and vehicle lifecycle costs in SAR."
+        actions={
+          <>
+            <Link href="/admin/vehicles" className={SECONDARY_BUTTON_CLASS}>
+              <Truck className="w-4 h-4 text-[var(--muted)]" />
+              <span>View Fleet</span>
+            </Link>
+            <button onClick={handleOpenCreateModal} className={PRIMARY_BUTTON_CLASS}>
+              <Plus className="w-4 h-4" />
+              <span>Schedule Maintenance</span>
+            </button>
+          </>
+        }
+      />
 
       {/* ── KPI Header Cards ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -739,7 +736,7 @@ function MaintenanceContent() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search plate, fleet #, vendor, title..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] placeholder-[var(--muted)] focus:outline-hidden focus:border-[var(--accent)] transition-colors"
+              className={`${SHARED_INPUT_CLASS} pl-9 pr-8 py-1.5 text-xs`}
             />
             {searchQuery && (
               <button
@@ -824,10 +821,10 @@ function MaintenanceContent() {
             </p>
             <button
               onClick={handleOpenCreateModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--accent)] text-white hover:opacity-90"
+              className={PRIMARY_BUTTON_CLASS}
             >
-              <Plus className="w-3.5 h-3.5" />
-              Schedule Maintenance
+              <Plus className="w-4 h-4" />
+              <span>Schedule Maintenance</span>
             </button>
           </div>
         ) : (
@@ -1056,12 +1053,7 @@ function MaintenanceContent() {
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setIsCreateModalOpen(false)}
-                className="text-[var(--muted)] hover:text-[var(--foreground)] p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <CloseButton onClick={() => setIsCreateModalOpen(false)} />
             </div>
 
             <form onSubmit={handleSaveRecord} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
@@ -1363,12 +1355,7 @@ function MaintenanceContent() {
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setCompleteModalRecord(null)}
-                className="text-[var(--muted)] hover:text-[var(--foreground)] p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <CloseButton onClick={() => setCompleteModalRecord(null)} />
             </div>
 
             <form onSubmit={handleSubmitComplete} className="p-5 space-y-3.5">
@@ -1500,12 +1487,7 @@ function MaintenanceContent() {
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedRecordForDetail(null)}
-                className="text-[var(--muted)] hover:text-[var(--foreground)] p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <CloseButton onClick={() => setSelectedRecordForDetail(null)} />
             </div>
 
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">

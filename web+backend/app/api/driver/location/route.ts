@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import { createOptimizedJsonResponse } from '@/lib/api-response';
 
 export async function POST(request: Request) {
   try {
@@ -99,7 +100,10 @@ export async function GET(request: Request) {
       },
     });
 
-    return NextResponse.json({ drivers });
+    return createOptimizedJsonResponse(request, { drivers }, {
+      cacheControl: { noStore: true },
+      enableEtag: false,
+    });
   } catch (error) {
     console.error('Failed to fetch driver locations:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

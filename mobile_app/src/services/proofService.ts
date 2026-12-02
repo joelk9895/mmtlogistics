@@ -12,6 +12,8 @@ export interface ProofAttachment {
   notes?: string;
   photoUri?: string;
   photoUrl?: string; // Populated when uploaded to storage
+  signatureUri?: string; // Handwritten signature (data URL or local URI)
+  signatureUrl?: string; // Uploaded signature URL
   timestamp: string;
   storageProvider: 'local_temporary' | 'server_upload' | 'azure_blob' | 's3_bucket' | 'vercel_blob';
   status: 'captured' | 'uploaded' | 'pending_sync';
@@ -93,27 +95,19 @@ export async function processAndUploadProof(
     locationAddress?: string;
     receiverName?: string;
     notes?: string;
+    signatureUri?: string | null;
   }
 ): Promise<ProofAttachment> {
   const timestamp = new Date().toISOString();
   const id = `proof_${metadata.taskType.toLowerCase()}_${Date.now()}`;
 
   let photoUrl: string | undefined = undefined;
+  let signatureUrl: string | undefined = undefined;
   let storageProvider: ProofAttachment['storageProvider'] = 'local_temporary';
   let status: ProofAttachment['status'] = 'captured';
 
   if (photoUri) {
     try {
-      // ─────────────────────────────────────────────────────────────────
-      // BLOB STORAGE INTEGRATION HOOK
-      // ─────────────────────────────────────────────────────────────────
-      // When Azure Blob Storage, AWS S3, or Vercel Blob is configured:
-      // 1. Uncomment cloud SDK call or upload to dedicated blob endpoint:
-      //    const blobResult = await uploadToCloudBlob(photoUri, { id, orderId: metadata.orderId });
-      //    photoUrl = blobResult.url;
-      //    storageProvider = 'azure_blob'; // or 's3_bucket' | 'vercel_blob'
-      // 2. Currently, we try uploading to the server's public upload directory:
-      // ─────────────────────────────────────────────────────────────────
       const filename = `proof-${metadata.orderId}-${metadata.taskType.toLowerCase()}-${Date.now()}.jpg`;
       const uploadRes = await api.uploadFile(photoUri, filename, 'image/jpeg');
       if (uploadRes?.url) {
@@ -123,7 +117,6 @@ export async function processAndUploadProof(
       }
     } catch (uploadError: any) {
       console.warn('Server upload not available, saving local proof reference:', uploadError.message);
-      // Graceful fallback for offline / blob storage pending
       storageProvider = 'local_temporary';
       status = 'pending_sync';
     }
@@ -139,6 +132,8 @@ export async function processAndUploadProof(
     notes: metadata.notes,
     photoUri: photoUri || undefined,
     photoUrl,
+    signatureUri: metadata.signatureUri || undefined,
+    signatureUrl,
     timestamp,
     storageProvider,
     status,

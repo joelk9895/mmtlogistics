@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  buildDriverCacheTag,
+  CACHE_TAG_DRIVERS,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request) {
   try {
@@ -22,50 +30,60 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'No associated driver account' }, { status: 400 });
     }
 
-    const driver = await prisma.driver.findUnique({
-      where: { id: driverId },
-      include: {
-        documents: { orderBy: { createdAt: 'desc' } },
-        primaryVehicle: {
-          include: {
-            vehicleDocuments: { orderBy: { createdAt: 'desc' } },
-          },
-        },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_DRIVER_ALL, buildDriverCacheTag(driverId), CACHE_TAG_VEHICLES],
+        ttlSeconds: 30,
+        staleWhileRevalidateSeconds: 60,
+        scopeKey: session.userId,
       },
-    });
+      async () => {
+        const driver = await prisma.driver.findUnique({
+          where: { id: driverId },
+          include: {
+            documents: { orderBy: { createdAt: 'desc' } },
+            primaryVehicle: {
+              include: {
+                vehicleDocuments: { orderBy: { createdAt: 'desc' } },
+              },
+            },
+          },
+        });
 
-    if (!driver) {
-      return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
-    }
+        if (!driver) {
+          return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+        }
 
-    // Standard driver identity docs
-    const identityDocs = {
-      iqamaNumber: driver.iqamaNumber,
-      iqamaExpiryDate: driver.iqamaExpiryDate,
-      nationalIdNumber: driver.nationalIdNumber,
-      licenseNumber: driver.licenseNumber,
-      licenseType: driver.licenseType,
-      licenseExpiryDate: driver.licenseExpiryDate,
-      tgaCardNumber: driver.tgaCardNumber,
-      tgaCardExpiry: driver.tgaCardExpiry,
-      medicalCertExpiry: driver.medicalCertExpiry,
-      medicalCertificateUrl: driver.medicalCertificateUrl,
-      medicalFitness: driver.medicalFitness,
-    };
+        const identityDocs = {
+          iqamaNumber: driver.iqamaNumber,
+          iqamaExpiryDate: driver.iqamaExpiryDate,
+          nationalIdNumber: driver.nationalIdNumber,
+          licenseNumber: driver.licenseNumber,
+          licenseType: driver.licenseType,
+          licenseExpiryDate: driver.licenseExpiryDate,
+          tgaCardNumber: driver.tgaCardNumber,
+          tgaCardExpiry: driver.tgaCardExpiry,
+          medicalCertExpiry: driver.medicalCertExpiry,
+          medicalCertificateUrl: driver.medicalCertificateUrl,
+          medicalFitness: driver.medicalFitness,
+        };
 
-    return NextResponse.json({
-      driverDocuments: driver.documents,
-      identityOverview: identityDocs,
-      vehicle: driver.primaryVehicle ? {
-        id: driver.primaryVehicle.id,
-        licensePlate: driver.primaryVehicle.licensePlate,
-        make: driver.primaryVehicle.make,
-        model: driver.primaryVehicle.model,
-        year: driver.primaryVehicle.year,
-        vehicleDocuments: driver.primaryVehicle.vehicleDocuments,
-        istimaraExpiry: driver.primaryVehicle.istimaraExpiry,
-      } : null,
-    });
+        return {
+          driverDocuments: driver.documents,
+          identityOverview: identityDocs,
+          vehicle: driver.primaryVehicle ? {
+            id: driver.primaryVehicle.id,
+            licensePlate: driver.primaryVehicle.licensePlate,
+            make: driver.primaryVehicle.make,
+            model: driver.primaryVehicle.model,
+            year: driver.primaryVehicle.year,
+            vehicleDocuments: driver.primaryVehicle.vehicleDocuments,
+            istimaraExpiry: driver.primaryVehicle.istimaraExpiry,
+          } : null,
+        };
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch documents:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -122,6 +140,7 @@ export async function POST(request: Request) {
         },
       });
 
+      invalidateApiCacheTags([buildDriverCacheTag(driverId), CACHE_TAG_DRIVER_ALL, CACHE_TAG_VEHICLES]);
       return NextResponse.json({ success: true, document: vehicleDoc });
     }
 
@@ -138,6 +157,7 @@ export async function POST(request: Request) {
       },
     });
 
+    invalidateApiCacheTags([buildDriverCacheTag(driverId), CACHE_TAG_DRIVER_ALL, CACHE_TAG_DRIVERS]);
     return NextResponse.json({ success: true, document: driverDoc });
   } catch (error) {
     console.error('Failed to save document:', error);

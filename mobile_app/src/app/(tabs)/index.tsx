@@ -1,25 +1,28 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import {
   View,
   Text,
   ScrollView,
+  FlatList,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
   RefreshControl,
   TextInput,
   Alert,
-  Image,
   Platform,
   Modal,
   KeyboardAvoidingView,
   TouchableWithoutFeedback,
+  Keyboard,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Fonts, MinimalTheme } from '@/constants/theme';
 import { api } from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
-import { useLocationTracker } from '@/context/LocationContext';
+import { useLocationStatus } from '@/context/LocationContext';
 import { openGoogleMaps, openWaze, callPhoneNumber } from '@/utils/navigation';
 import {
   captureProofPhoto,
@@ -29,6 +32,9 @@ import {
 } from '@/services/proofService';
 import { AppleSymbol } from '@/components/glass/AppleSymbol';
 import { verifyLocationWithinBuffer, formatDistance } from '@/utils/geo';
+import { WaybillModal } from '@/components/WaybillModal';
+import { SignaturePadModal } from '@/components/SignaturePadModal';
+import { SignatureImage } from '@/components/SignatureImage';
 
 export interface DriverTask {
   id: string;
@@ -59,10 +65,41 @@ export interface DriverTask {
   isDropoff: boolean;
 }
 
+const ManifestOrderRow = memo(function ManifestOrderRow({
+  item,
+  onOpenWaybill,
+}: {
+  item: any;
+  onOpenWaybill: (order: any) => void;
+}) {
+  return (
+    <View style={styles.manifestItemRow}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.manifestItemTracking}>{item.trackingNumber}</Text>
+        <Text style={styles.manifestItemCustomer}>
+          {item.customer?.companyName || 'General Freight'}
+        </Text>
+      </View>
+      <TouchableOpacity
+        style={styles.manifestWaybillMiniBtn}
+        onPress={() => onOpenWaybill(item)}
+        activeOpacity={0.7}
+      >
+        <AppleSymbol iosName="doc.text.fill" fallbackName="document-text" size={12} color="#c49a2c" />
+        <Text style={styles.manifestWaybillMiniText}>Waybill</Text>
+      </TouchableOpacity>
+      <View style={styles.manifestStatusBadge}>
+        <Text style={styles.manifestStatusText}>{item.status.replace('_', ' ')}</Text>
+      </View>
+    </View>
+  );
+});
+
 export default function DriverConsoleScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { driver } = useAuth();
-  const { isTracking } = useLocationTracker();
+  const { isTracking } = useLocationStatus();
   const [jobs, setJobs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -95,6 +132,19 @@ export default function DriverConsoleScreen() {
     title: string;
   } | null>(null);
   const [navModalVisible, setNavModalVisible] = useState(false);
+
+  // Waybill Consignment Note State
+  const [waybillModalVisible, setWaybillModalVisible] = useState(false);
+  const [selectedWaybillOrder, setSelectedWaybillOrder] = useState<any>(null);
+
+  // Handwritten POD Signature State
+  const [podSignatureUri, setPodSignatureUri] = useState<string | null>(null);
+  const [podSignatureModalVisible, setPodSignatureModalVisible] = useState(false);
+
+  const handleOpenWaybill = (taskOrOrder: any) => {
+    setSelectedWaybillOrder(taskOrOrder?.order || taskOrOrder);
+    setWaybillModalVisible(true);
+  };
 
   const fetchJobs = useCallback(async () => {
     try {
@@ -275,48 +325,60 @@ export default function DriverConsoleScreen() {
 
   // Open Proof & Completion modal (with 1km geofence verification for pickup)
   const handleOpenCompletionModal = async (task: DriverTask) => {
+    const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
     if (task.isPickup) {
-      setIsVerifyingLocation(true);
-      try {
-        const result = await verifyLocationWithinBuffer(task, 1.0);
-
-        if (result.error) {
-          Alert.alert('GPS Location Required', result.error, [
-            { text: 'Retry', onPress: () => handleOpenCompletionModal(task) },
-            { text: 'Cancel', style: 'cancel' },
-          ]);
-          return;
-        }
-
-        if (!result.verified) {
-          const distStr = result.distanceKm !== null ? formatDistance(result.distanceKm) : 'Unknown distance';
-          Alert.alert(
-            'Pickup Location Verification Failed',
-            `You are currently ${distStr} away from the verified pickup site (${task.address}).\n\nTo ensure dispatch compliance, you must be within a 1.0 km radius buffer of the pickup location to complete pickup.`,
-            [
-              {
-                text: 'Navigate to Pickup',
-                onPress: () => handleStartNavigation(task),
-              },
-              {
-                text: 'Retry GPS Check',
-                onPress: () => handleOpenCompletionModal(task),
-              },
-              { text: 'Cancel', style: 'cancel' },
-            ]
-          );
-          return;
-        }
-
+      if (isDev) {
+        // Dev build: Geofence disabled for easy testing
         setVerifiedLocationInfo({
-          distanceMeters: result.distanceMeters,
-          distanceKm: result.distanceKm,
-          driverCoords: result.driverCoords,
-          targetCoords: result.targetCoords,
-          isCoordinateMissing: result.isCoordinateMissing,
+          distanceMeters: 50,
+          distanceKm: 0.05,
+          driverCoords: { latitude: 24.7136, longitude: 46.6753 },
+          targetCoords: { latitude: 24.7136, longitude: 46.6753 },
+          isCoordinateMissing: false,
         });
-      } finally {
-        setIsVerifyingLocation(false);
+      } else {
+        setIsVerifyingLocation(true);
+        try {
+          const result = await verifyLocationWithinBuffer(task, 1.0);
+
+          if (result.error) {
+            Alert.alert('GPS Location Required', result.error, [
+              { text: 'Retry', onPress: () => handleOpenCompletionModal(task) },
+              { text: 'Cancel', style: 'cancel' },
+            ]);
+            return;
+          }
+
+          if (!result.verified) {
+            const distStr = result.distanceKm !== null ? formatDistance(result.distanceKm) : 'Unknown distance';
+            Alert.alert(
+              'Pickup Location Verification Failed',
+              `You are currently ${distStr} away from the verified pickup site (${task.address}).\n\nTo ensure dispatch compliance, you must be within a 1.0 km radius buffer of the pickup location to complete pickup.`,
+              [
+                {
+                  text: 'Navigate to Pickup',
+                  onPress: () => handleStartNavigation(task),
+                },
+                {
+                  text: 'Retry GPS Check',
+                  onPress: () => handleOpenCompletionModal(task),
+                },
+                { text: 'Cancel', style: 'cancel' },
+              ]
+            );
+            return;
+          }
+
+          setVerifiedLocationInfo({
+            distanceMeters: result.distanceMeters,
+            distanceKm: result.distanceKm,
+            driverCoords: result.driverCoords,
+            targetCoords: result.targetCoords,
+            isCoordinateMissing: result.isCoordinateMissing,
+          });
+        } finally {
+          setIsVerifyingLocation(false);
+        }
       }
     } else {
       setVerifiedLocationInfo(null);
@@ -324,6 +386,7 @@ export default function DriverConsoleScreen() {
 
     setActiveTaskToComplete(task);
     setProofPhotoUri(null);
+    setPodSignatureUri(null);
     setReceiverOrContactName('');
     setProofNotes('');
     setProofModalVisible(true);
@@ -356,12 +419,14 @@ export default function DriverConsoleScreen() {
         locationAddress: task.address,
         receiverName: receiverOrContactName.trim() || undefined,
         notes: proofNotes.trim() || undefined,
+        signatureUri: podSignatureUri,
       });
 
       const payload: any = {
         completedLocationId: task.locationId,
         locationNotes: proofNotes.trim() || undefined,
         attachmentReferences: JSON.stringify(proofArtifact),
+        receiverSignature: podSignatureUri || undefined,
       };
 
       if (task.isPickup) {
@@ -408,11 +473,19 @@ export default function DriverConsoleScreen() {
     }
   };
 
-  const filteredJobs = jobs.filter((j) => {
-    if (jobListFilter === 'ACTIVE') return j.status === 'PENDING' || j.status === 'IN_TRANSIT';
-    if (jobListFilter === 'DELIVERED') return j.status === 'DELIVERED';
-    return true;
-  });
+  const filteredJobs = useMemo(
+    () =>
+      jobs.filter((j) => {
+        if (jobListFilter === 'ACTIVE') return j.status === 'PENDING' || j.status === 'IN_TRANSIT';
+        if (jobListFilter === 'DELIVERED') return j.status === 'DELIVERED';
+        return true;
+      }),
+    [jobs, jobListFilter]
+  );
+
+  const handleOpenWaybillCallback = useCallback((order: any) => {
+    handleOpenWaybill(order);
+  }, []);
 
   return (
     <View style={styles.container}>
@@ -492,6 +565,40 @@ export default function DriverConsoleScreen() {
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* ── ASSIGNED VEHICLE & MAINTENANCE STATUS CARD ── */}
+        {driver?.primaryVehicle && (
+          <TouchableOpacity
+            style={styles.vehicleQuickBanner}
+            onPress={() => router.push('/(tabs)/maintenance' as any)}
+            activeOpacity={0.8}
+          >
+            <View style={styles.vehicleQuickIconWrap}>
+              <AppleSymbol
+                iosName="wrench.and.screwdriver.fill"
+                fallbackName="construct"
+                size={16}
+                color="#0A84FF"
+              />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.vehicleQuickTitle} numberOfLines={1}>
+                  {driver.primaryVehicle.make} {driver.primaryVehicle.model}
+                </Text>
+                <View style={styles.vehiclePlatePill}>
+                  <Text style={styles.vehiclePlatePillText}>{driver.primaryVehicle.licensePlate}</Text>
+                </View>
+              </View>
+              <Text style={styles.vehicleQuickSub} numberOfLines={1}>
+                {(driver.primaryVehicle.currentOdometerKm || 0).toLocaleString()} km · Pre-Trip Inspection & Vehicle Health
+              </Text>
+            </View>
+            <View style={styles.vehicleQuickChevron}>
+              <AppleSymbol iosName="chevron.right" fallbackName="chevron-forward" size={14} color="#71717a" />
+            </View>
+          </TouchableOpacity>
+        )}
 
         {loading ? (
           <View style={styles.centerLoading}>
@@ -649,6 +756,65 @@ export default function DriverConsoleScreen() {
                   </View>
                 </>
               )}
+
+              {/* Official Waybill / Consignment Note Row */}
+              <TouchableOpacity
+                style={styles.waybillTriggerRow}
+                onPress={() => handleOpenWaybill(currentTask)}
+                activeOpacity={0.8}
+              >
+                <View style={styles.waybillTriggerLeft}>
+                  <View style={styles.waybillIconPill}>
+                    <AppleSymbol iosName="doc.text.fill" fallbackName="document-text" size={15} color="#FFFFFF" />
+                  </View>
+                  <View>
+                    <Text style={styles.waybillTriggerTitle}>Official Waybill / قسيمة بضاعة</Text>
+                    <Text style={styles.waybillTriggerSub}>Consignment note · Print, sign & view A4 doc</Text>
+                  </View>
+                </View>
+                <AppleSymbol iosName="chevron.right" fallbackName="chevron-forward" size={14} color="#c49a2c" />
+              </TouchableOpacity>
+
+              {/* Direct Handwritten Signature Row */}
+              <TouchableOpacity
+                style={[
+                  styles.homeSignatureTriggerRow,
+                  podSignatureUri && styles.homeSignatureTriggerRowSuccess,
+                ]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setPodSignatureModalVisible(true);
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={styles.homeSignatureLeft}>
+                  <View style={[styles.homeSignatureIconPill, podSignatureUri && styles.homeSignatureIconPillSuccess]}>
+                    <AppleSymbol
+                      iosName={podSignatureUri ? "checkmark.seal.fill" : "pencil.tip.crop.circle.badge.plus"}
+                      fallbackName={podSignatureUri ? "checkmark" : "pencil"}
+                      size={16}
+                      color="#FFFFFF"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.homeSignatureTitle, podSignatureUri && { color: MinimalTheme.success }]}>
+                      {podSignatureUri ? 'Handwritten Signature Captured ✓' : 'Add Signature · توقيع الاستلام'}
+                    </Text>
+                    <Text style={styles.homeSignatureSub}>
+                      {podSignatureUri ? 'Tap to view or re-draw signature' : 'Customer or receiver signs on screen with finger'}
+                    </Text>
+                  </View>
+                </View>
+                {podSignatureUri ? (
+                  <View style={styles.homeSignatureThumbWrap}>
+                    <SignatureImage signature={podSignatureUri} style={styles.homeSignatureThumb} />
+                  </View>
+                ) : (
+                  <View style={styles.homeSignatureActionTag}>
+                    <Text style={styles.homeSignatureActionTagText}>Sign Now ✍</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
 
               {/* ── 2 BIG iOS ACTION BUTTONS ── */}
               <View style={styles.buttonStack}>
@@ -825,24 +991,18 @@ export default function DriverConsoleScreen() {
                 {filteredJobs.length === 0 ? (
                   <Text style={styles.emptyListText}>No orders found in this view.</Text>
                 ) : (
-                  filteredJobs.map((item, index) => (
-                    <React.Fragment key={item.id}>
-                      {index > 0 && <View style={styles.cellDivider} />}
-                      <View style={styles.manifestItemRow}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.manifestItemTracking}>{item.trackingNumber}</Text>
-                          <Text style={styles.manifestItemCustomer}>
-                            {item.customer?.companyName || 'General Freight'}
-                          </Text>
-                        </View>
-                        <View style={styles.manifestStatusBadge}>
-                          <Text style={styles.manifestStatusText}>
-                            {item.status.replace('_', ' ')}
-                          </Text>
-                        </View>
-                      </View>
-                    </React.Fragment>
-                  ))
+                  <FlatList
+                    data={filteredJobs}
+                    keyExtractor={(item) => item.id}
+                    scrollEnabled={false}
+                    initialNumToRender={10}
+                    maxToRenderPerBatch={10}
+                    windowSize={5}
+                    ItemSeparatorComponent={() => <View style={styles.cellDivider} />}
+                    renderItem={({ item }) => (
+                      <ManifestOrderRow item={item} onOpenWaybill={handleOpenWaybillCallback} />
+                    )}
+                  />
                 )}
               </View>
             )}
@@ -961,7 +1121,12 @@ export default function DriverConsoleScreen() {
 
                   {proofPhotoUri && (
                     <View style={styles.previewImageRow}>
-                      <Image source={{ uri: proofPhotoUri }} style={styles.previewThumb} />
+                      <ExpoImage
+                        source={{ uri: proofPhotoUri }}
+                        style={styles.previewThumb}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                      />
                       <View style={{ flex: 1 }}>
                         <Text style={styles.previewSuccessText}>Photo attached</Text>
                         <Text style={styles.previewSub}>Ready for upload & dispatch sync</Text>
@@ -983,6 +1148,45 @@ export default function DriverConsoleScreen() {
                     value={receiverOrContactName}
                     onChangeText={setReceiverOrContactName}
                   />
+
+                  {/* Handwritten Signature Section */}
+                  <Text style={styles.inputHeading}>
+                    {activeTaskToComplete?.isDropoff ? 'RECEIVER HANDWRITTEN SIGNATURE' : 'SENDER / HANDOVER SIGNATURE'}
+                  </Text>
+                  {podSignatureUri ? (
+                    <View style={styles.podSignaturePreviewCard}>
+                      <View style={styles.podSignatureHeader}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <AppleSymbol iosName="checkmark.seal.fill" fallbackName="checkmark-circle" size={16} color="#30D158" />
+                          <Text style={styles.podSignatureVerifiedText}>Signature Captured</Text>
+                        </View>
+                        <TouchableOpacity onPress={() => setPodSignatureUri(null)}>
+                          <Text style={styles.podSignatureRedrawText}>Clear / Redraw</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <View style={styles.podSignatureCanvasBox}>
+                        <SignatureImage signature={podSignatureUri} style={styles.podSignatureImage} />
+                      </View>
+                    </View>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.podSignatureTriggerBtn}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setPodSignatureModalVisible(true);
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <View style={styles.podSignatureIconPill}>
+                        <AppleSymbol iosName="signature" fallbackName="pencil" size={16} color="#c49a2c" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.podSignatureTriggerTitle}>Draw Handwritten Signature</Text>
+                        <Text style={styles.podSignatureTriggerSub}>Sign on screen with finger or stylus</Text>
+                      </View>
+                      <AppleSymbol iosName="chevron.right" fallbackName="chevron-forward" size={14} color="#8E8E93" />
+                    </TouchableOpacity>
+                  )}
 
                   {/* Remarks / notes */}
                   <Text style={styles.inputHeading}>OPTIONAL NOTES / REMARKS</Text>
@@ -1036,7 +1240,37 @@ export default function DriverConsoleScreen() {
             </KeyboardAvoidingView>
           </View>
         </TouchableWithoutFeedback>
+
+        {/* ── HANDWRITTEN POD SIGNATURE OVERLAY (Inside Completion Modal) ── */}
+        <SignaturePadModal
+          visible={podSignatureModalVisible}
+          onClose={() => setPodSignatureModalVisible(false)}
+          onSave={(sigDataUrl) => setPodSignatureUri(sigDataUrl)}
+          title={activeTaskToComplete?.isDropoff ? 'Receiver Signature · توقيع المستلم' : 'Handover Signature · توقيع التسليم'}
+          subtitle="Customer / Receiver signature acknowledging goods received"
+          signerName={receiverOrContactName || undefined}
+        />
       </Modal>
+
+      {/* ── OFFICIAL WAYBILL / CONSIGNMENT NOTE MODAL ── */}
+      <WaybillModal
+        visible={waybillModalVisible}
+        onClose={() => setWaybillModalVisible(false)}
+        order={selectedWaybillOrder}
+        driver={driver}
+      />
+
+      {/* ── HANDWRITTEN POD SIGNATURE OVERLAY (From Main Screen Active Task Card) ── */}
+      {!proofModalVisible && (
+        <SignaturePadModal
+          visible={podSignatureModalVisible}
+          onClose={() => setPodSignatureModalVisible(false)}
+          onSave={(sigDataUrl) => setPodSignatureUri(sigDataUrl)}
+          title={activeTaskToComplete?.isDropoff ? 'Receiver Signature · توقيع المستلم' : 'Handover Signature · توقيع التسليم'}
+          subtitle="Customer / Receiver signature acknowledging goods received"
+          signerName={receiverOrContactName || undefined}
+        />
+      )}
     </View>
   );
 }
@@ -1609,5 +1843,239 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: Fonts.bold,
     color: MinimalTheme.success,
+  },
+  vehicleQuickBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: MinimalTheme.card,
+    borderRadius: MinimalTheme.radiusCard,
+    borderWidth: 1,
+    borderColor: '#3f3f46',
+    padding: 12,
+  },
+  vehicleQuickIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: 'rgba(10, 132, 255, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vehicleQuickTitle: {
+    fontFamily: Fonts.bold,
+    fontSize: 13,
+    color: MinimalTheme.text,
+  },
+  vehiclePlatePill: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+  },
+  vehiclePlatePillText: {
+    fontFamily: Fonts.mono,
+    fontSize: 10,
+    fontWeight: 'bold',
+    color: '#000000',
+  },
+  vehicleQuickSub: {
+    fontFamily: Fonts.regular,
+    fontSize: 11,
+    color: MinimalTheme.textSecondary,
+    marginTop: 2,
+  },
+  vehicleQuickChevron: {
+    paddingLeft: 4,
+  },
+  waybillTriggerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(196, 154, 44, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(196, 154, 44, 0.35)',
+    borderRadius: MinimalTheme.radiusCard,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 10,
+  },
+  waybillTriggerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  waybillIconPill: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#c49a2c',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  waybillTriggerTitle: {
+    fontSize: 13,
+    fontFamily: Fonts.bold,
+    color: '#E5C058',
+  },
+  waybillTriggerSub: {
+    fontSize: 11,
+    fontFamily: Fonts.regular,
+    color: MinimalTheme.textSecondary,
+    marginTop: 1,
+  },
+  manifestWaybillMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: 'rgba(196, 154, 44, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(196, 154, 44, 0.3)',
+    marginRight: 6,
+  },
+  manifestWaybillMiniText: {
+    fontSize: 11,
+    fontFamily: Fonts.bold,
+    color: '#c49a2c',
+  },
+  podSignatureTriggerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(196, 154, 44, 0.08)',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(196, 154, 44, 0.4)',
+    borderRadius: MinimalTheme.radiusCard,
+    padding: 12,
+  },
+  podSignatureIconPill: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: 'rgba(196, 154, 44, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  podSignatureTriggerTitle: {
+    fontSize: 13,
+    fontFamily: Fonts.bold,
+    color: '#E5C058',
+  },
+  podSignatureTriggerSub: {
+    fontSize: 11,
+    fontFamily: Fonts.regular,
+    color: MinimalTheme.textSecondary,
+    marginTop: 1,
+  },
+  podSignaturePreviewCard: {
+    backgroundColor: MinimalTheme.surface,
+    borderWidth: 1,
+    borderColor: MinimalTheme.cardBorder,
+    borderRadius: MinimalTheme.radiusCard,
+    padding: 10,
+    gap: 8,
+  },
+  podSignatureHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  podSignatureVerifiedText: {
+    fontSize: 12,
+    fontFamily: Fonts.bold,
+    color: MinimalTheme.success,
+  },
+  podSignatureRedrawText: {
+    fontSize: 12,
+    fontFamily: Fonts.bold,
+    color: '#FF453A',
+  },
+  podSignatureCanvasBox: {
+    height: 70,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    overflow: 'hidden',
+  },
+  podSignatureImage: {
+    width: '90%',
+    height: '90%',
+  },
+  homeSignatureTriggerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(196, 154, 44, 0.45)',
+    borderRadius: MinimalTheme.radiusCard,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
+  homeSignatureTriggerRowSuccess: {
+    backgroundColor: 'rgba(48, 209, 88, 0.08)',
+    borderStyle: 'solid',
+    borderColor: 'rgba(48, 209, 88, 0.35)',
+  },
+  homeSignatureLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  homeSignatureIconPill: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#c49a2c',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeSignatureIconPillSuccess: {
+    backgroundColor: '#30D158',
+  },
+  homeSignatureTitle: {
+    fontSize: 13,
+    fontFamily: Fonts.bold,
+    color: '#E5C058',
+  },
+  homeSignatureSub: {
+    fontSize: 11,
+    fontFamily: Fonts.regular,
+    color: MinimalTheme.textSecondary,
+    marginTop: 1,
+  },
+  homeSignatureThumbWrap: {
+    width: 60,
+    height: 32,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 6,
+    padding: 2,
+    overflow: 'hidden',
+  },
+  homeSignatureThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  homeSignatureActionTag: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: '#c49a2c',
+  },
+  homeSignatureActionTagText: {
+    fontSize: 11,
+    fontFamily: Fonts.bold,
+    color: '#FFFFFF',
   },
 });

@@ -2,6 +2,13 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import { Prisma, VehicleStatus } from '@prisma/client';
+import {
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request) {
   const authError = await authenticate(request);
@@ -31,32 +38,40 @@ export async function GET(request: Request) {
       ];
     }
 
-    const vehicles = await prisma.vehicle.findMany({
-      where,
-      include: {
-        assignedDriver: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            employeeId: true,
-            phone: true,
-            status: true,
-            leaves: {
-              where: {
-                status: 'APPROVED',
-                startDate: { lte: new Date() },
-                endDate: { gte: new Date() },
-              },
-              select: { id: true, startDate: true, endDate: true, reason: true },
-            },
-          },
-        },
-        _count: { select: { maintenanceRecords: true, fuelLogs: true, orders: true } },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_VEHICLES],
+        ttlSeconds: 30,
+        staleWhileRevalidateSeconds: 60,
       },
-      orderBy: { createdAt: 'desc' },
-    });
-    return NextResponse.json(vehicles);
+      async () =>
+        prisma.vehicle.findMany({
+          where,
+          include: {
+            assignedDriver: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                employeeId: true,
+                phone: true,
+                status: true,
+                leaves: {
+                  where: {
+                    status: 'APPROVED',
+                    startDate: { lte: new Date() },
+                    endDate: { gte: new Date() },
+                  },
+                  select: { id: true, startDate: true, endDate: true, reason: true },
+                },
+              },
+            },
+            _count: { select: { maintenanceRecords: true, fuelLogs: true, orders: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        })
+    );
   } catch (error) {
     console.error('Vehicle fetch error:', error);
     return NextResponse.json({ error: 'Failed to fetch vehicles' }, { status: 500 });
@@ -154,6 +169,7 @@ export async function POST(request: Request) {
         notes: body.notes || null,
       },
     });
+    invalidateApiCacheTags([CACHE_TAG_VEHICLES, CACHE_TAG_STATS, CACHE_TAG_DRIVER_ALL]);
     return NextResponse.json(vehicle, { status: 201 });
   } catch (error) {
     console.error('Vehicle create error:', error);

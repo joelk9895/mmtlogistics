@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import { buildDriverCacheTag, CACHE_TAG_DRIVER_ALL } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request) {
   try {
@@ -33,34 +35,57 @@ export async function GET(request: Request) {
       where.status = status;
     }
 
-    const orders = await prisma.order.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        customer: {
-          select: {
-            id: true,
-            companyName: true,
-            contactPerson: true,
-            phone: true,
-            email: true,
-          },
-        },
-        vehicle: {
-          select: {
-            id: true,
-            licensePlate: true,
-            make: true,
-            model: true,
-          },
-        },
-        locations: {
-          orderBy: { sequence: 'asc' },
-        },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_DRIVER_ALL, buildDriverCacheTag(driverId)],
+        ttlSeconds: 10,
+        staleWhileRevalidateSeconds: 20,
+        scopeKey: session.userId,
       },
-    });
+      async () => {
+        const orders = await prisma.order.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            customer: {
+              select: {
+                id: true,
+                companyName: true,
+                contactPerson: true,
+                phone: true,
+                email: true,
+              },
+            },
+            vehicle: {
+              select: {
+                id: true,
+                licensePlate: true,
+                make: true,
+                model: true,
+                fleetNumber: true,
+              },
+            },
+            driver: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                employeeId: true,
+                iqamaNumber: true,
+                nationalIdNumber: true,
+              },
+            },
+            locations: {
+              orderBy: { sequence: 'asc' },
+            },
+          },
+        });
 
-    return NextResponse.json({ orders });
+        return { orders };
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch driver jobs:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

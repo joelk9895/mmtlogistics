@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getSession, updateSession } from '@/lib/session';
+import { refreshSessionFromRequest } from '@/lib/session';
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -30,8 +30,7 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  // Update session expiration if present
-  const updatedResponse = await updateSession(request);
+  const refreshed = await refreshSessionFromRequest(request);
 
   // Define public routes that don't require authentication
   const isPublicRoute = path === '/login';
@@ -41,7 +40,8 @@ export async function proxy(request: NextRequest) {
   const isDriverRoute = path.startsWith('/driver');
   const isCustomerRoute = path.startsWith('/customer');
 
-  const session = await getSession();
+  const session = refreshed?.session ?? null;
+  const updatedResponse = refreshed?.response ?? null;
 
   // If user is not logged in and tries to access a protected UI route
   if (!session && !isPublicRoute) {
@@ -84,6 +84,6 @@ export const config = {
     /*
      * Match all request paths except static files
      */
-    '/((?!_next/static|_next/image|favicon.ico).*)',
+    '/((?!_next/static|_next/image|uploads/|favicon.ico).*)',
   ],
 };

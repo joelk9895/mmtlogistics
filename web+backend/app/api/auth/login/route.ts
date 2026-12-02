@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     };
 
     const token = await encrypt(sessionPayload);
-    await createSession(sessionPayload);
+    await createSession(sessionPayload, token);
 
     return NextResponse.json({
       message: 'Logged in successfully',

@@ -9,13 +9,13 @@ import {
   RefreshControl,
   TextInput,
   Alert,
-  Image,
   ScrollView,
   Platform,
   Modal,
   KeyboardAvoidingView,
   TouchableWithoutFeedback,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@/services/api';
@@ -387,7 +387,12 @@ export default function ExpensesScreen() {
 
                     {receiptImage && (
                       <View style={styles.receiptPreviewRow}>
-                        <Image source={{ uri: receiptImage }} style={styles.receiptThumb} />
+                        <ExpoImage
+                          source={{ uri: receiptImage }}
+                          style={styles.receiptThumb}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                        />
                         <View style={{ flex: 1 }}>
                           <Text style={styles.receiptSuccessText}>Receipt attached</Text>
                           <Text style={styles.receiptSuccessSub}>Verified for submission</Text>

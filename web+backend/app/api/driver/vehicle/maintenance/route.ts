@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  buildDriverCacheTag,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_MAINTENANCE,
+  CACHE_TAG_REQUESTS,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
 
 type MaintenanceType = 'PREVENTIVE' | 'CORRECTIVE' | 'EMERGENCY' | 'SCHEDULED' | 'OVERHAUL';
 
@@ -65,7 +74,6 @@ export async function POST(request: Request) {
       },
     });
 
-    // Update vehicle odometer if provided and greater than current
     if (odo && (!driver.primaryVehicle.currentOdometerKm || odo > driver.primaryVehicle.currentOdometerKm)) {
       await prisma.vehicle.update({
         where: { id: driver.primaryVehicle.id },
@@ -76,13 +84,21 @@ export async function POST(request: Request) {
       });
     }
 
-    // If critical/emergency, flag vehicle status to IN_MAINTENANCE
     if (severity === 'CRITICAL' || recordType === 'EMERGENCY') {
       await prisma.vehicle.update({
         where: { id: driver.primaryVehicle.id },
         data: { status: 'IN_MAINTENANCE' },
       });
     }
+
+    invalidateApiCacheTags([
+      buildDriverCacheTag(driverId),
+      CACHE_TAG_DRIVER_ALL,
+      CACHE_TAG_VEHICLES,
+      CACHE_TAG_MAINTENANCE,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+    ]);
 
     return NextResponse.json({
       success: true,

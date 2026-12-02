@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 type Order = {
   id: string;
@@ -74,21 +75,23 @@ export default function DriverCalendar({ orders, leaves }: DriverCalendarProps) 
         <div className="flex gap-2">
           <button 
             onClick={prevMonth}
-            className="px-3 py-1.5 border border-[var(--border)] rounded-md hover:bg-[var(--surface)] text-sm"
+            className="inline-flex items-center gap-1 px-3 py-1.5 border border-[var(--border)] rounded-lg hover:bg-[var(--surface)] text-sm"
           >
-            Prev
+            <ChevronLeft className="w-4 h-4" />
+            <span>Prev</span>
           </button>
           <button 
             onClick={() => setCurrentDate(new Date())}
-            className="px-3 py-1.5 border border-[var(--border)] rounded-md hover:bg-[var(--surface)] text-sm"
+            className="px-3 py-1.5 border border-[var(--border)] rounded-lg hover:bg-[var(--surface)] text-sm"
           >
             Today
           </button>
           <button 
             onClick={nextMonth}
-            className="px-3 py-1.5 border border-[var(--border)] rounded-md hover:bg-[var(--surface)] text-sm"
+            className="inline-flex items-center gap-1 px-3 py-1.5 border border-[var(--border)] rounded-lg hover:bg-[var(--surface)] text-sm"
           >
-            Next
+            <span>Next</span>
+            <ChevronRight className="w-4 h-4" />
           </button>
         </div>
       </div>

@@ -23,6 +23,10 @@ interface DriverProfile {
     make: string;
     model: string;
     year?: number | null;
+    currentOdometerKm?: number | null;
+    vehicleType?: string | null;
+    fleetNumber?: string | null;
+    status?: string | null;
     vehicleDocuments?: any[];
   } | null;
 }

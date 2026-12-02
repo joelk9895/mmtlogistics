@@ -3,6 +3,8 @@ import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import { effectiveDriverStatus, isCurrentlyOnLeave } from '@/lib/driver-availability';
 import { getPlatformSettings } from '@/lib/platform-settings';
+import { CACHE_TAG_DRIVERS, CACHE_TAG_STATS, invalidateApiCacheTags } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 async function generateEmployeeId(): Promise<string> {
   const lastDriver = await prisma.driver.findFirst({
@@ -19,34 +21,101 @@ export async function GET(request: Request) {
   if (authError) return authError;
   
   try {
-    const [drivers, settings] = await Promise.all([prisma.driver.findMany({
-      include: {
-        orders: {
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-          include: {
-            vehicle: true,
-            customer: { select: { companyName: true } },
-            locations: { orderBy: { sequence: 'asc' }, select: { type: true, scheduledDate: true, city: true, address: true } },
-          },
-        },
-        leaves: true,
-        _count: {
-          select: { leaves: { where: { status: 'PENDING' } } },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    }), getPlatformSettings()]);
+    const { searchParams } = new URL(request.url);
+    const isSummary = searchParams.get('view') === 'summary';
     const now = new Date();
-    return NextResponse.json(drivers.map((driver) => ({
-      ...driver,
-      effectiveAnnualLeaveAllowance: driver.usePlatformLeaveAllowance ? settings.defaultAnnualLeaveDays : (driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays),
-      effectiveMonthlyAllowance: driver.monthlyAllowance ?? settings.defaultMonthlyAllowance,
-      currentLeaves: driver.leaves.filter((leave) =>
-        leave.status === 'APPROVED' && leave.startDate <= now && leave.endDate >= now
-      ),
-      status: effectiveDriverStatus(driver.status, isCurrentlyOnLeave(driver.leaves.filter((leave) => leave.status === 'APPROVED'), now)),
-    })));
+
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_DRIVERS],
+        ttlSeconds: 30,
+        staleWhileRevalidateSeconds: 60,
+      },
+      async () => {
+        if (isSummary) {
+          const [drivers, settings] = await Promise.all([
+            prisma.driver.findMany({
+              select: {
+                id: true,
+                employeeId: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                status: true,
+                annualLeaveAllowance: true,
+                usePlatformLeaveAllowance: true,
+                monthlyAllowance: true,
+                primaryVehicle: {
+                  select: {
+                    id: true,
+                    fleetNumber: true,
+                    make: true,
+                    model: true,
+                    licensePlate: true,
+                  },
+                },
+                leaves: {
+                  where: {
+                    status: 'APPROVED',
+                    startDate: { lte: now },
+                    endDate: { gte: now },
+                  },
+                  select: {
+                    id: true,
+                    startDate: true,
+                    endDate: true,
+                    status: true,
+                  },
+                },
+              },
+              orderBy: { createdAt: 'desc' },
+            }),
+            getPlatformSettings(),
+          ]);
+
+          return drivers.map((driver) => ({
+            ...driver,
+            effectiveAnnualLeaveAllowance: driver.usePlatformLeaveAllowance
+              ? settings.defaultAnnualLeaveDays
+              : (driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays),
+            effectiveMonthlyAllowance: driver.monthlyAllowance ?? settings.defaultMonthlyAllowance,
+            currentLeaves: driver.leaves,
+            status: effectiveDriverStatus(driver.status, driver.leaves.length > 0),
+          }));
+        }
+
+        const [drivers, settings] = await Promise.all([prisma.driver.findMany({
+          include: {
+            orders: {
+              orderBy: { createdAt: 'desc' },
+              take: 10,
+              include: {
+                vehicle: true,
+                customer: { select: { companyName: true } },
+                locations: { orderBy: { sequence: 'asc' }, select: { type: true, scheduledDate: true, city: true, address: true } },
+              },
+            },
+            leaves: {
+              where: { status: 'APPROVED' },
+            },
+            _count: {
+              select: { leaves: { where: { status: 'PENDING' } } },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        }), getPlatformSettings()]);
+        return drivers.map((driver) => ({
+          ...driver,
+          effectiveAnnualLeaveAllowance: driver.usePlatformLeaveAllowance ? settings.defaultAnnualLeaveDays : (driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays),
+          effectiveMonthlyAllowance: driver.monthlyAllowance ?? settings.defaultMonthlyAllowance,
+          currentLeaves: driver.leaves.filter((leave) =>
+            leave.status === 'APPROVED' && leave.startDate <= now && leave.endDate >= now
+          ),
+          status: effectiveDriverStatus(driver.status, isCurrentlyOnLeave(driver.leaves, now)),
+        }));
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch drivers:', error);
     return NextResponse.json({ error: 'Failed to fetch drivers' }, { status: 500 });
@@ -172,6 +241,7 @@ export async function POST(request: Request) {
       },
     });
 
+    invalidateApiCacheTags([CACHE_TAG_DRIVERS, CACHE_TAG_STATS]);
     return NextResponse.json(driver, { status: 201 });
   } catch (error: any) {
     console.error('Failed to create driver:', error);

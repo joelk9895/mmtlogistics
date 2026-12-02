@@ -1,6 +1,16 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  buildDriverCacheTag,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_EXPENSES,
+  CACHE_TAG_REQUESTS,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request) {
   try {
@@ -22,20 +32,31 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'No associated driver account' }, { status: 400 });
     }
 
-    const expenses = await prisma.driverExpense.findMany({
-      where: { driverId },
-      orderBy: { date: 'desc' },
-      include: {
-        order: {
-          select: {
-            id: true,
-            trackingNumber: true,
-          },
-        },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_DRIVER_ALL, buildDriverCacheTag(driverId), CACHE_TAG_EXPENSES],
+        ttlSeconds: 15,
+        staleWhileRevalidateSeconds: 30,
+        scopeKey: session.userId,
       },
-    });
+      async () => {
+        const expenses = await prisma.driverExpense.findMany({
+          where: { driverId },
+          orderBy: { date: 'desc' },
+          include: {
+            order: {
+              select: {
+                id: true,
+                trackingNumber: true,
+              },
+            },
+          },
+        });
 
-    return NextResponse.json({ expenses });
+        return { expenses };
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch expenses:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -108,6 +129,15 @@ export async function POST(request: Request) {
         console.warn('Could not auto-create FuelLog:', fuelErr);
       }
     }
+
+    invalidateApiCacheTags([
+      buildDriverCacheTag(driverId),
+      CACHE_TAG_DRIVER_ALL,
+      CACHE_TAG_EXPENSES,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_VEHICLES,
+    ]);
 
     return NextResponse.json({ success: true, expense: newExpense });
   } catch (error) {

@@ -1,7 +1,53 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Truck, Car, Bus, Tractor, Forklift, Train, Package, Box, Container, Snowflake, Thermometer, Fuel, Droplets, Zap, Wind, Flame, Wrench, Settings, Pickaxe, Construction, HardHat, Briefcase, Shield, ShieldAlert, Anchor, ArrowDownToLine, MapPin } from 'lucide-react';
+import {
+  AlertTriangle,
+  Anchor,
+  ArrowDownToLine,
+  Box,
+  Briefcase,
+  Bus,
+  Car,
+  ChevronLeft,
+  ChevronRight,
+  Construction,
+  Container,
+  Droplets,
+  FileCheck,
+  Flame,
+  Forklift,
+  Fuel,
+  Gauge,
+  GitCommitHorizontal,
+  HardHat,
+  MapPin,
+  Package,
+  Pickaxe,
+  Plus,
+  Radio,
+  Scale,
+  Search,
+  Settings,
+  Shield,
+  ShieldAlert,
+  Snowflake,
+  Thermometer,
+  Tractor,
+  Train,
+  Truck,
+  Wind,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
+import { EmptyState, PageHeader, Skeleton } from '@/components/ui/AdminPrimitives';
+import {
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+  SHARED_INPUT_CLASS,
+  SHARED_SELECT_CLASS,
+} from '@/lib/ui-styles';
 
 const ICONS_MAP: Record<string, React.ElementType> = {
   Truck, Car, Bus, Tractor, Forklift, Train,
@@ -384,8 +430,8 @@ function Field({ label, required, hint, children }: { label: string; required?: 
   );
 }
 
-const inputClass = "w-full bg-[var(--input-bg)] border border-[var(--border)] rounded-md px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)]/40 outline-none focus:border-[var(--accent)] transition-colors";
-const selectClass = inputClass;
+const inputClass = SHARED_INPUT_CLASS;
+const selectClass = SHARED_SELECT_CLASS;
 
 function Toggle({ label, checked, onChange, description }: { label: string; checked: boolean; onChange: (v: boolean) => void; description?: string }) {
   return (
@@ -538,33 +584,31 @@ export default function VehicleTypesPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight mb-1">Vehicle Types</h1>
-          <p className="text-sm text-[var(--muted)]">{categories.length} type{categories.length !== 1 ? 's' : ''} configured</p>
-        </div>
-        <button
-          onClick={() => {
-            if (isFormOpen) {
-              setIsFormOpen(false);
-              setEditingId(null);
-              setFormData({ ...initialForm });
-            } else {
-              setIsFormOpen(true);
-              setActiveTab('General');
-              setError('');
-              setEditingId(null);
-              setFormData({ ...initialForm });
-            }
-          }}
-          className={`text-sm font-medium px-4 py-2 rounded-md transition-colors duration-150 ${
-            isFormOpen ? 'bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--border)]' : 'bg-[var(--foreground)] text-[var(--background)] hover:opacity-90'
-          }`}
-        >
-          {isFormOpen ? 'Cancel' : 'Create Type'}
-        </button>
-      </div>
+      <PageHeader
+        title="Vehicle Types"
+        subtitle={`${categories.length} type${categories.length !== 1 ? 's' : ''} configured`}
+        actions={
+          <button
+            onClick={() => {
+              if (isFormOpen) {
+                setIsFormOpen(false);
+                setEditingId(null);
+                setFormData({ ...initialForm });
+              } else {
+                setIsFormOpen(true);
+                setActiveTab('General');
+                setError('');
+                setEditingId(null);
+                setFormData({ ...initialForm });
+              }
+            }}
+            className={isFormOpen ? SECONDARY_BUTTON_CLASS : PRIMARY_BUTTON_CLASS}
+          >
+            {isFormOpen ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            <span>{isFormOpen ? 'Cancel' : 'Create Type'}</span>
+          </button>
+        }
+      />
 
       {/* ── Creation / Edit Form ── */}
       {isFormOpen && (
@@ -949,16 +993,18 @@ export default function VehicleTypesPage() {
                   </button>
                 )}
                 {activeTab !== TABS[0] && (
-                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) - 1])} className="text-sm text-[var(--muted)] hover:text-[var(--foreground)] transition-colors">
-                    ← Previous
+                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) - 1])} className="inline-flex items-center gap-1 text-sm text-[var(--muted)] hover:text-[var(--foreground)] transition-colors px-3 py-2 rounded-lg">
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Previous</span>
                   </button>
                 )}
                 {activeTab !== TABS[TABS.length - 1] ? (
-                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) + 1])} className="text-sm font-medium px-4 py-2 rounded-md bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--border)] transition-colors">
-                    Next →
+                  <button type="button" onClick={() => setActiveTab(TABS[TABS.indexOf(activeTab) + 1])} className={SECONDARY_BUTTON_CLASS}>
+                    <span>Next</span>
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 ) : (
-                  <button type="submit" disabled={submitting} className="text-sm font-medium px-5 py-2 rounded-md bg-[var(--foreground)] text-[var(--background)] hover:opacity-90 transition-colors disabled:opacity-50">
+                  <button type="submit" disabled={submitting} className={PRIMARY_BUTTON_CLASS}>
                     {submitting ? 'Saving...' : editingId ? 'Update Vehicle Type' : 'Create Vehicle Type'}
                   </button>
                 )}
@@ -971,9 +1017,9 @@ export default function VehicleTypesPage() {
       {/* ── Filters ── */}
       <div className="flex items-center gap-3 mb-6">
         <div className="relative flex-1 max-w-sm">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)] text-sm">⌕</span>
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted)]" />
           <input
-            className={inputClass + ' pl-8'}
+            className={inputClass + ' pl-9'}
             placeholder="Search types..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
@@ -988,12 +1034,33 @@ export default function VehicleTypesPage() {
 
       {/* ── Cards Grid ── */}
       {loading ? (
-        <div className="text-center py-20 text-[var(--muted)] text-sm">Loading vehicle types...</div>
-      ) : filtered.length === 0 ? (
-        <div className="text-center py-20 border border-dashed border-[var(--border)] rounded-lg">
-          <p className="text-[var(--muted)] text-sm mb-2">{searchQuery || filterClass ? 'No matching vehicle types' : 'No vehicle types configured yet'}</p>
-          <button onClick={() => { setIsFormOpen(true); setActiveTab('General'); }} className="text-sm text-[var(--accent)] hover:underline">Create your first type →</button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <div key={index} className="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <Skeleton className="w-9 h-9 rounded-lg" />
+                <div className="space-y-1.5">
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-3 w-20" />
+                </div>
+              </div>
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-2/3" />
+            </div>
+          ))}
         </div>
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={<Truck className="w-5 h-5" />}
+          title={searchQuery || filterClass ? 'No matching vehicle types' : 'No vehicle types configured yet'}
+          description="Define vehicle categories with payload limits, Saudi TGA requirements, and fuel specs."
+          action={
+            <button onClick={() => { setIsFormOpen(true); setActiveTab('General'); }} className={PRIMARY_BUTTON_CLASS}>
+              <Plus className="w-4 h-4" />
+              <span>Create Type</span>
+            </button>
+          }
+        />
       ) : (
         <div className="space-y-8">
           {sortedGroupKeys.map(cls => {
@@ -1043,15 +1110,55 @@ export default function VehicleTypesPage() {
                         <p className="text-xs text-[var(--muted)] mb-3 line-clamp-2 leading-relaxed">{cat.description}</p>
                       )}
 
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--muted)]">
-                        {cat.maxPayloadTons && <span>⚖ {cat.maxPayloadTons}t</span>}
-                        {cat.axleConfig && <span>⊞ {cat.axleConfig}</span>}
-                        {cat.defaultFuelType && <span>⛽ {cat.defaultFuelType}</span>}
-                        {cat.defaultSpeedLimitKmh && <span>◎ {cat.defaultSpeedLimitKmh} km/h</span>}
-                        {cat.temperatureControlled && <span>❄️ Reefer</span>}
-                        {cat.requiresTgaCard && <span>📋 TGA</span>}
-                        {cat.requiresWasel && <span>📡 WASEL</span>}
-                        {cat.canCarryHazmat && <span>☣ Hazmat</span>}
+                      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-[var(--muted)]">
+                        {cat.maxPayloadTons && (
+                          <span className="inline-flex items-center gap-1">
+                            <Scale className="w-3 h-3" />
+                            <span>{cat.maxPayloadTons}t</span>
+                          </span>
+                        )}
+                        {cat.axleConfig && (
+                          <span className="inline-flex items-center gap-1">
+                            <GitCommitHorizontal className="w-3 h-3" />
+                            <span>{cat.axleConfig}</span>
+                          </span>
+                        )}
+                        {cat.defaultFuelType && (
+                          <span className="inline-flex items-center gap-1">
+                            <Fuel className="w-3 h-3" />
+                            <span>{cat.defaultFuelType}</span>
+                          </span>
+                        )}
+                        {cat.defaultSpeedLimitKmh && (
+                          <span className="inline-flex items-center gap-1">
+                            <Gauge className="w-3 h-3" />
+                            <span>{cat.defaultSpeedLimitKmh} km/h</span>
+                          </span>
+                        )}
+                        {cat.temperatureControlled && (
+                          <span className="inline-flex items-center gap-1 text-sky-400">
+                            <Snowflake className="w-3 h-3" />
+                            <span>Reefer</span>
+                          </span>
+                        )}
+                        {cat.requiresTgaCard && (
+                          <span className="inline-flex items-center gap-1">
+                            <FileCheck className="w-3 h-3" />
+                            <span>TGA</span>
+                          </span>
+                        )}
+                        {cat.requiresWasel && (
+                          <span className="inline-flex items-center gap-1">
+                            <Radio className="w-3 h-3" />
+                            <span>WASEL</span>
+                          </span>
+                        )}
+                        {cat.canCarryHazmat && (
+                          <span className="inline-flex items-center gap-1 text-amber-400">
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>Hazmat</span>
+                          </span>
+                        )}
                       </div>
                     </button>
                   ))}

@@ -3,6 +3,15 @@ import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { leaveBalance, leaveDaysInYear } from '@/lib/leave-balance';
 import { getPlatformSettings } from '@/lib/platform-settings';
+import {
+  buildDriverCacheTag,
+  CACHE_TAG_DRIVERS,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_REQUESTS,
+  CACHE_TAG_STATS,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 export async function GET(request: Request) {
   try {
@@ -23,31 +32,42 @@ export async function GET(request: Request) {
       driverId = user.driverId;
     }
 
-    const driver = await prisma.driver.findUnique({
-      where: { id: driverId },
-      include: {
-        leaves: {
-          orderBy: { startDate: 'desc' },
-        },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_DRIVER_ALL, buildDriverCacheTag(driverId), CACHE_TAG_DRIVERS],
+        ttlSeconds: 15,
+        staleWhileRevalidateSeconds: 30,
+        scopeKey: session.userId,
       },
-    });
+      async () => {
+        const driver = await prisma.driver.findUnique({
+          where: { id: driverId },
+          include: {
+            leaves: {
+              orderBy: { startDate: 'desc' },
+            },
+          },
+        });
 
-    if (!driver) {
-      return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
-    }
+        if (!driver) {
+          return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+        }
 
-    const settings = await getPlatformSettings();
-    const currentYear = new Date().getUTCFullYear();
-    const allowance = driver.usePlatformLeaveAllowance
-      ? settings.defaultAnnualLeaveDays
-      : (driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays);
-    const balance = leaveBalance(driver.leaves, allowance, currentYear);
+        const settings = await getPlatformSettings();
+        const currentYear = new Date().getUTCFullYear();
+        const allowance = driver.usePlatformLeaveAllowance
+          ? settings.defaultAnnualLeaveDays
+          : (driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays);
+        const balance = leaveBalance(driver.leaves, allowance, currentYear);
 
-    return NextResponse.json({
-      leaves: driver.leaves,
-      leaveBalance: balance,
-      allowance,
-    });
+        return {
+          leaves: driver.leaves,
+          leaveBalance: balance,
+          allowance,
+        };
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch leave data:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -127,6 +147,14 @@ export async function POST(request: Request) {
         status: 'PENDING',
       },
     });
+
+    invalidateApiCacheTags([
+      buildDriverCacheTag(driverId),
+      CACHE_TAG_DRIVER_ALL,
+      CACHE_TAG_DRIVERS,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+    ]);
 
     return NextResponse.json({
       leave,

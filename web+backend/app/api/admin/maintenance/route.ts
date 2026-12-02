@@ -2,6 +2,15 @@ import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
+import {
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_MAINTENANCE,
+  CACHE_TAG_REQUESTS,
+  CACHE_TAG_STATS,
+  CACHE_TAG_VEHICLES,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 type MaintenanceType = 'PREVENTIVE' | 'CORRECTIVE' | 'EMERGENCY' | 'SCHEDULED' | 'OVERHAUL';
 type MaintenanceStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'OVERDUE';
@@ -18,6 +27,7 @@ export async function GET(request: Request) {
     const type = searchParams.get('type');
     const vehicleId = searchParams.get('vehicleId');
     const search = searchParams.get('search');
+    const includeVehicles = searchParams.get('includeVehicles') !== 'false';
     const limit = parseInt(searchParams.get('limit') || '100', 10);
 
     const where: Prisma.MaintenanceRecordWhereInput = {};
@@ -48,10 +58,19 @@ export async function GET(request: Request) {
       ];
     }
 
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_MAINTENANCE, CACHE_TAG_VEHICLES],
+        ttlSeconds: 20,
+        staleWhileRevalidateSeconds: 40,
+      },
+      async () => {
     const [
       records,
       costAggregate,
       statusCounts,
+      typeCounts,
       vehiclesInMaintenanceCount,
       allVehicles,
       emergencyCount,
@@ -95,27 +114,33 @@ export async function GET(request: Request) {
         _count: { _all: true },
         _sum: { totalCostSar: true },
       }),
+      prisma.maintenanceRecord.groupBy({
+        by: ['type'],
+        _count: { _all: true },
+        _sum: { totalCostSar: true },
+      }),
       prisma.vehicle.count({
         where: { status: 'IN_MAINTENANCE' },
       }),
-      prisma.vehicle.findMany({
-        select: {
-          id: true,
-          fleetNumber: true,
-          make: true,
-          model: true,
-          licensePlate: true,
-          currentOdometerKm: true,
-          status: true,
-        },
-        orderBy: { fleetNumber: 'asc' },
-      }),
+      includeVehicles
+        ? prisma.vehicle.findMany({
+            select: {
+              id: true,
+              fleetNumber: true,
+              make: true,
+              model: true,
+              licensePlate: true,
+              currentOdometerKm: true,
+              status: true,
+            },
+            orderBy: { fleetNumber: 'asc' },
+          })
+        : Promise.resolve([]),
       prisma.maintenanceRecord.count({
         where: { type: 'EMERGENCY' },
       }),
     ]);
 
-    // Format status counts
     const statusMap: Record<string, { count: number; cost: number }> = {};
     statusCounts.forEach((s) => {
       statusMap[s.status] = {
@@ -124,20 +149,13 @@ export async function GET(request: Request) {
       };
     });
 
-    // Cost by type breakdown
-    const typeCounts = await prisma.maintenanceRecord.groupBy({
-      by: ['type'],
-      _count: { _all: true },
-      _sum: { totalCostSar: true },
-    });
-
     const costByType = typeCounts.map((t) => ({
       type: t.type,
       count: t._count._all,
       cost: t._sum.totalCostSar || 0,
     }));
 
-    return NextResponse.json({
+    return {
       records,
       vehicles: allVehicles,
       summary: {
@@ -153,7 +171,9 @@ export async function GET(request: Request) {
         vehiclesInMaintenanceCount,
       },
       costByType,
-    });
+    };
+      }
+    );
   } catch (error) {
     console.error('Failed to fetch admin maintenance records:', error);
     return NextResponse.json({ error: 'Failed to fetch maintenance records' }, { status: 500 });
@@ -250,6 +270,14 @@ export async function POST(request: Request) {
         data: vehicleUpdates,
       });
     }
+
+    invalidateApiCacheTags([
+      CACHE_TAG_MAINTENANCE,
+      CACHE_TAG_VEHICLES,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
 
     return NextResponse.json({ record }, { status: 201 });
   } catch (error) {

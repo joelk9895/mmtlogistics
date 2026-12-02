@@ -1,8 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import * as Location from 'expo-location';
 import { api } from '@/services/api';
 import { useAuth } from './AuthContext';
-import { Platform } from 'react-native';
 
 interface Coordinates {
   latitude: number;
@@ -12,17 +11,23 @@ interface Coordinates {
   accuracy: number | null;
 }
 
-interface LocationContextType {
+interface LocationStatusContextType {
   isTracking: boolean;
   isSharing: boolean;
   setIsSharing: (share: boolean) => void;
-  location: Coordinates | null;
   lastSyncTime: Date | null;
   errorMsg: string | null;
   syncNow: () => Promise<void>;
 }
 
-const LocationContext = createContext<LocationContextType | undefined>(undefined);
+interface LocationContextType extends LocationStatusContextType {
+  location: Coordinates | null;
+}
+
+const LocationStatusContext = createContext<LocationStatusContextType | undefined>(undefined);
+const LocationCoordsContext = createContext<Coordinates | null>(null);
+
+const LOCATION_SYNC_INTERVAL_MS = 15000;
 
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
@@ -46,12 +51,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       });
       setLastSyncTime(new Date());
       setErrorMsg(null);
-    } catch (err: any) {
-      console.warn('Location sync failed:', err.message);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      console.warn('Location sync failed:', message);
     }
   }, []);
 
-  const syncNow = async () => {
+  const syncNow = useCallback(async () => {
     try {
       const current = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
@@ -65,12 +71,21 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       };
       setLocation(coords);
       await sendCoords(coords);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to acquire location');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to acquire location';
+      setErrorMsg(message);
     }
-  };
+  }, [sendCoords]);
 
-  const startTracking = async () => {
+  const stopTracking = useCallback(() => {
+    if (locationSubRef.current) {
+      locationSubRef.current.remove();
+      locationSubRef.current = null;
+    }
+    setIsTracking(false);
+  }, []);
+
+  const startTracking = useCallback(async () => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
@@ -80,32 +95,11 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
       setIsTracking(true);
 
-      // Initial quick fix
-      const initial = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      }).catch(() => null);
-
-      if (initial) {
-        const coords: Coordinates = {
-          latitude: initial.coords.latitude,
-          longitude: initial.coords.longitude,
-          speed: initial.coords.speed,
-          heading: initial.coords.heading,
-          accuracy: initial.coords.accuracy,
-        };
-        setLocation(coords);
-        if (isSharing) {
-          sendCoords(coords);
-          lastSentRef.current = Date.now();
-        }
-      }
-
-      // Continuous watcher
       locationSubRef.current = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.High,
-          timeInterval: 10000, // every 10s
-          distanceInterval: 15, // or every 15 meters
+          timeInterval: 10000,
+          distanceInterval: 15,
         },
         (loc) => {
           const coords: Coordinates = {
@@ -117,26 +111,18 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           };
           setLocation(coords);
 
-          // Rate limit sync to backend every 15 seconds minimum
           const now = Date.now();
-          if (isSharing && (now - lastSentRef.current > 15000)) {
+          if (isSharing && now - lastSentRef.current >= LOCATION_SYNC_INTERVAL_MS) {
             lastSentRef.current = now;
             sendCoords(coords);
           }
         }
       );
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Error initializing GPS tracker');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Error initializing GPS tracker';
+      setErrorMsg(message);
     }
-  };
-
-  const stopTracking = () => {
-    if (locationSubRef.current) {
-      locationSubRef.current.remove();
-      locationSubRef.current = null;
-    }
-    setIsTracking(false);
-  };
+  }, [isSharing, sendCoords]);
 
   useEffect(() => {
     if (user && isSharing) {
@@ -148,27 +134,42 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     return () => {
       stopTracking();
     };
-  }, [user, isSharing]);
+  }, [user, isSharing, startTracking, stopTracking]);
+
+  const statusValue = useMemo(
+    () => ({
+      isTracking,
+      isSharing,
+      setIsSharing,
+      lastSyncTime,
+      errorMsg,
+      syncNow,
+    }),
+    [isTracking, isSharing, lastSyncTime, errorMsg, syncNow]
+  );
 
   return (
-    <LocationContext.Provider
-      value={{
-        isTracking,
-        isSharing,
-        setIsSharing,
-        location,
-        lastSyncTime,
-        errorMsg,
-        syncNow,
-      }}
-    >
-      {children}
-    </LocationContext.Provider>
+    <LocationStatusContext.Provider value={statusValue}>
+      <LocationCoordsContext.Provider value={location}>{children}</LocationCoordsContext.Provider>
+    </LocationStatusContext.Provider>
   );
 }
 
-export function useLocationTracker() {
-  const context = useContext(LocationContext);
-  if (!context) throw new Error('useLocationTracker must be used within LocationProvider');
+export function useLocationStatus(): LocationStatusContextType {
+  const context = useContext(LocationStatusContext);
+  if (!context) throw new Error('useLocationStatus must be used within LocationProvider');
   return context;
+}
+
+export function useLocationCoords(): Coordinates | null {
+  return useContext(LocationCoordsContext);
+}
+
+export function useLocationTracker(): LocationContextType {
+  const status = useLocationStatus();
+  const location = useLocationCoords();
+  return {
+    ...status,
+    location,
+  };
 }

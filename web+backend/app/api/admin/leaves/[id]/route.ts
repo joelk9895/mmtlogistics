@@ -2,6 +2,13 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { isCurrentlyOnLeave } from '@/lib/driver-availability';
+import {
+  CACHE_TAG_DRIVERS,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_REQUESTS,
+  CACHE_TAG_STATS,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
 
 export async function PUT(
   request: Request,
@@ -49,6 +56,13 @@ export async function PUT(
         });
       }
     }
+
+    invalidateApiCacheTags([
+      CACHE_TAG_DRIVERS,
+      CACHE_TAG_REQUESTS,
+      CACHE_TAG_STATS,
+      CACHE_TAG_DRIVER_ALL,
+    ]);
 
     return NextResponse.json({ leave });
   } catch (error) {

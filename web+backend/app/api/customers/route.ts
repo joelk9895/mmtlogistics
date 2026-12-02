@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
+import { CACHE_TAG_CUSTOMERS, CACHE_TAG_ORDERS, CACHE_TAG_STATS, invalidateApiCacheTags } from '@/lib/api-cache';
+import { respondWithCachedPayload } from '@/lib/api-response';
 
 async function generateAccountNumber(): Promise<string> {
   const last = await prisma.customer.findFirst({
@@ -50,20 +52,27 @@ export async function GET(request: Request) {
     if (parentId) where.parentId = parentId;
     if (topLevelOnly) where.parentId = null;
 
-    const customers = await prisma.customer.findMany({
-      where,
-      include: {
-        _count: { select: { orders: true } },
-        parent: { select: { id: true, companyName: true, accountNumber: true } },
-        children: {
-          select: { id: true, companyName: true, accountNumber: true, division: true, status: true, contactPerson: true, email: true, phone: true },
-          orderBy: { companyName: 'asc' },
-        },
+    return respondWithCachedPayload(
+      request,
+      {
+        tags: [CACHE_TAG_CUSTOMERS],
+        ttlSeconds: 60,
+        staleWhileRevalidateSeconds: 120,
       },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    return NextResponse.json(customers);
+      async () =>
+        prisma.customer.findMany({
+          where,
+          include: {
+            _count: { select: { orders: true } },
+            parent: { select: { id: true, companyName: true, accountNumber: true } },
+            children: {
+              select: { id: true, companyName: true, accountNumber: true, division: true, status: true, contactPerson: true, email: true, phone: true },
+              orderBy: { companyName: 'asc' },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        })
+    );
   } catch (error) {
     console.error('Failed to fetch customers:', error);
     return NextResponse.json({ error: 'Failed to fetch customers' }, { status: 500 });
@@ -254,6 +263,7 @@ export async function POST(request: Request) {
     }
 
     const customer = await prisma.customer.create({ data });
+    invalidateApiCacheTags([CACHE_TAG_CUSTOMERS, CACHE_TAG_STATS, CACHE_TAG_ORDERS]);
     return NextResponse.json(customer, { status: 201 });
   } catch (error: any) {
     console.error('Failed to create customer:', error);
