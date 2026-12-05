@@ -335,28 +335,36 @@ export function SignaturePadModal({
     };
   }, [visible, padLayout.width, padLayout.height]);
 
-  // ── NATIVE PANRESPONDER TOUCH HANDLING ──
+  const finishActiveStroke = () => {
+    const finished = activeStrokeRef.current;
+    if (finished.length > 0) {
+      setPaths((prevPaths) => [...prevPaths, finished]);
+      activeStrokeRef.current = [];
+    }
+    setCurrentStroke([]);
+  };
+
   const panResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: (evt: GestureResponderEvent) => {
-          const { locationX, locationY } = evt.nativeEvent;
-          setCurrentStroke([{ x: locationX, y: locationY }]);
+          const nextPoint = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
+          activeStrokeRef.current = [nextPoint];
+          setCurrentStroke([nextPoint]);
           setHasContent(true);
         },
         onPanResponderMove: (evt: GestureResponderEvent) => {
-          const { locationX, locationY } = evt.nativeEvent;
-          setCurrentStroke((prev) => [...prev, { x: locationX, y: locationY }]);
+          const nextPoint = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
+          activeStrokeRef.current = [...activeStrokeRef.current, nextPoint];
+          setCurrentStroke(activeStrokeRef.current);
         },
         onPanResponderRelease: () => {
-          setCurrentStroke((latestStroke) => {
-            if (latestStroke.length > 0) {
-              setPaths((prevPaths) => [...prevPaths, latestStroke]);
-            }
-            return [];
-          });
+          finishActiveStroke();
+        },
+        onPanResponderTerminate: () => {
+          finishActiveStroke();
         },
       }),
     []
@@ -378,7 +386,8 @@ export function SignaturePadModal({
   };
 
   const handleSave = () => {
-    const allStrokes = currentStroke.length > 0 ? [...paths, currentStroke] : paths;
+    const pendingStroke = activeStrokeRef.current.length > 0 ? activeStrokeRef.current : currentStroke;
+    const allStrokes = pendingStroke.length > 0 ? [...paths, pendingStroke] : paths;
     if (allStrokes.length === 0 && !hasContent) {
       onClose();
       return;

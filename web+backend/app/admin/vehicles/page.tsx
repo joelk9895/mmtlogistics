@@ -43,6 +43,7 @@ import {
   SHARED_INPUT_CLASS,
 } from '@/lib/ui-styles';
 import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
+import { DocumentViewerModal } from '@/components/ui/DocumentViewerModal';
 import { FileUploadField } from '@/components/ui/FileUploadField';
 
 // ── Types ──────────────────────────────────────────────────
@@ -343,10 +344,13 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
   const [showMaintenanceForm, setShowMaintenanceForm] = useState(false);
   const [showFuelForm, setShowFuelForm] = useState(false);
   const [showDocumentForm, setShowDocumentForm] = useState(false);
+  const [savingDocument, setSavingDocument] = useState(false);
+  const [documentError, setDocumentError] = useState('');
+  const [viewerDocument, setViewerDocument] = useState<{ url: string; title: string } | null>(null);
 
   const fetchVehicleDetail = async () => {
     try {
-      const res = await fetch(`/api/vehicles/${vehicle.id}`);
+      const res = await fetch(`/api/vehicles/${vehicle.id}`, { cache: 'no-store' });
       const data = await res.json();
       setVehicle(data);
       if (data.maintenanceRecords) setMaintenance(data.maintenanceRecords);
@@ -424,18 +428,30 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
   const [dForm, setDForm] = useState({ documentType: 'ISTIMARA', title: '', issueDate: '', expiryDate: '', issuedBy: '', referenceNo: '', fileUrl: '', notes: '' });
   const handleAddDocument = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSavingDocument(true);
+    setDocumentError('');
     try {
       const res = await fetch(`/api/vehicles/${vehicle.id}/documents`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(dForm),
       });
-      if (res.ok) {
-        setShowDocumentForm(false);
-        setDForm({ documentType: 'ISTIMARA', title: '', issueDate: '', expiryDate: '', issuedBy: '', referenceNo: '', fileUrl: '', notes: '' });
-        fetchVehicleDetail();
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to save vehicle document');
       }
-    } catch (e) { console.error(e); }
+      if (payload && payload.id) {
+        setDocuments((prev) => [payload as VehicleDocument, ...prev.filter((item) => item.id !== payload.id)]);
+      }
+      setShowDocumentForm(false);
+      setDForm({ documentType: 'ISTIMARA', title: '', issueDate: '', expiryDate: '', issuedBy: '', referenceNo: '', fileUrl: '', notes: '' });
+      await fetchVehicleDetail();
+      onRefresh();
+    } catch (err) {
+      setDocumentError(err instanceof Error ? err.message : 'Failed to save vehicle document');
+    } finally {
+      setSavingDocument(false);
+    }
   };
 
   // ── Total maintenance cost ──
@@ -924,6 +940,11 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
 
                 {showDocumentForm && (
                   <form onSubmit={handleAddDocument} className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-4 space-y-4">
+                    {documentError && (
+                      <div className="px-3 py-2 rounded-md bg-red-500/10 border border-red-500/20 text-xs text-red-400">
+                        {documentError}
+                      </div>
+                    )}
                     <div className="grid grid-cols-3 gap-3">
                       <Field label="Document Type" required>
                         <select value={dForm.documentType} onChange={e => setDForm({ ...dForm, documentType: e.target.value })} className={inputClass}>
@@ -957,7 +978,13 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                         placeholder="Upload Istimara, Insurance, or MVPI certificate"
                       />
                     </Field>
-                    <button type="submit" className="text-xs font-medium px-4 py-2 bg-[var(--foreground)] text-[var(--background)] rounded-md hover:opacity-90">Save Document</button>
+                    <button
+                      type="submit"
+                      disabled={savingDocument}
+                      className="text-xs font-medium px-4 py-2 bg-[var(--foreground)] text-[var(--background)] rounded-md hover:opacity-90 disabled:opacity-50"
+                    >
+                      {savingDocument ? 'Saving...' : 'Save Document'}
+                    </button>
                   </form>
                 )}
 
@@ -987,19 +1014,25 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                         </div>
                         {doc.issuedBy && <p className="text-xs text-[var(--muted)] mt-1">By: {doc.issuedBy}</p>}
                         {doc.fileUrl && (
-                          <a
-                            href={doc.fileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block mt-2 text-xs font-medium text-[var(--accent)] hover:underline"
+                          <button
+                            type="button"
+                            onClick={() => setViewerDocument({ url: doc.fileUrl || '', title: doc.title })}
+                            className="inline-block mt-2 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
                           >
                             View Document
-                          </a>
+                          </button>
                         )}
                       </div>
                     );
                   })}
                 </div>
+
+                <DocumentViewerModal
+                  isOpen={Boolean(viewerDocument)}
+                  fileUrl={viewerDocument?.url || ''}
+                  title={viewerDocument?.title}
+                  onClose={() => setViewerDocument(null)}
+                />
               </div>
             )}
 
@@ -1123,7 +1156,7 @@ export default function VehiclesPage() {
       if (filterStatus) params.set('status', filterStatus);
       if (filterType) params.set('type', filterType);
       if (filterOwnership) params.set('ownership', filterOwnership);
-      const res = await fetch(`/api/vehicles?${params.toString()}`, { signal });
+      const res = await fetch(`/api/vehicles?${params.toString()}`, { signal, cache: 'no-store' });
       const data = await res.json();
       setVehicles(data);
     } catch (e) {

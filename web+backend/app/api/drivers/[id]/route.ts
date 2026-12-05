@@ -2,12 +2,14 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import {
+  buildDriverCacheTag,
   CACHE_TAG_DRIVERS,
   CACHE_TAG_DRIVER_ALL,
   CACHE_TAG_STATS,
   CACHE_TAG_VEHICLES,
   invalidateApiCacheTags,
 } from '@/lib/api-cache';
+import { syncDriverFormDocumentAttachments } from '@/lib/driver-document-store';
 
 export async function PUT(
   request: Request,
@@ -130,11 +132,14 @@ export async function PUT(
       },
     });
 
+    await syncDriverFormDocumentAttachments(driver.id, driver, body.documentUrls);
+
     invalidateApiCacheTags([
       CACHE_TAG_DRIVERS,
       CACHE_TAG_VEHICLES,
       CACHE_TAG_STATS,
       CACHE_TAG_DRIVER_ALL,
+      buildDriverCacheTag(driver.id),
     ]);
 
     return NextResponse.json(driver);

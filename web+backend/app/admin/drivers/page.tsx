@@ -17,6 +17,7 @@ import {
 import { useKeyboard } from '@/components/KeyboardProvider';
 import DriverCalendar from '@/components/DriverCalendar';
 import MasterScheduleView from '@/components/MasterScheduleView';
+import { DriverDocumentsTab } from '@/components/DriverDocumentsTab';
 import { FileUploadField } from '@/components/ui/FileUploadField';
 import {
   CloseButton,
@@ -86,7 +87,18 @@ const inputClass = SHARED_INPUT_CLASS;
 const selectClass = SHARED_SELECT_CLASS;
 
 // ── Detail Modal ──
-function DriverDetail({ driver, onClose, onEdit }: { driver: any; onClose: () => void; onEdit: () => void }) {
+function DriverDetail({
+  driver,
+  onClose,
+  onEdit,
+  onDocumentsChanged,
+}: {
+  driver: any;
+  onClose: () => void;
+  onEdit: () => void;
+  onDocumentsChanged?: () => void;
+}) {
+  const [profileTab, setProfileTab] = useState<'overview' | 'documents'>('overview');
   const [scheduleData, setScheduleData] = useState<{ orders: any[], leaves: any[], leaveBalance?: { year: number; allowance: number; approved: number; pending: number; remaining: number } }>({ orders: [], leaves: [] });
   const [loadingSchedule, setLoadingSchedule] = useState(true);
 
@@ -201,7 +213,40 @@ function DriverDetail({ driver, onClose, onEdit }: { driver: any; onClose: () =>
           </div>
         </div>
 
+        <div className="flex border-b border-[var(--border)] px-6 bg-[var(--surface)]/50">
+          <button
+            type="button"
+            onClick={() => setProfileTab('overview')}
+            className={`px-4 py-2.5 text-xs font-medium transition-colors ${
+              profileTab === 'overview'
+                ? 'text-[var(--foreground)] border-b-2 border-[var(--accent)] -mb-px'
+                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            onClick={() => setProfileTab('documents')}
+            className={`px-4 py-2.5 text-xs font-medium transition-colors ${
+              profileTab === 'documents'
+                ? 'text-[var(--foreground)] border-b-2 border-[var(--accent)] -mb-px'
+                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            Documents{driver.documentSummary ? ` (${driver.documentSummary.uploadedCount}/${driver.documentSummary.totalCount})` : ''}
+          </button>
+        </div>
+
         <div className="px-6 py-5">
+          {profileTab === 'documents' ? (
+            <DriverDocumentsTab
+              driverId={driver.id}
+              driverName={`${driver.firstName} ${driver.lastName}`}
+              onDocumentsChanged={onDocumentsChanged}
+            />
+          ) : (
+            <>
           <Section title="Personal Information">
             <Item label="Full Name" value={`${driver.firstName} ${driver.lastName}`} />
             <Item label="Date of Birth" value={fmt(driver.dateOfBirth)} />
@@ -406,6 +451,8 @@ function DriverDetail({ driver, onClose, onEdit }: { driver: any; onClose: () =>
               <p className="text-sm text-[var(--muted)]">No trips assigned yet.</p>
             )}
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -420,6 +467,7 @@ export default function DriversPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>('Personal');
   const [formData, setFormData] = useState({ ...initialForm });
+  const [documentUrls, setDocumentUrls] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
@@ -472,13 +520,19 @@ export default function DriversPage() {
   }, [drivers]);
 
   const set = (key: string, value: any) => setFormData(prev => ({ ...prev, [key]: value ?? '' }));
+  const setDocumentAttachment = (docType: string, url: string) => {
+    setDocumentUrls(prev => ({ ...prev, [docType]: url }));
+    if (docType === 'MEDICAL_CERTIFICATE') {
+      setFormData(prev => ({ ...prev, medicalCertificateUrl: url }));
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError('');
     try {
-      const submitData = { ...formData };
+      const submitData = { ...formData, documentUrls };
 
       const url = editingDriverId ? `/api/drivers/${editingDriverId}` : '/api/drivers';
       const method = editingDriverId ? 'PUT' : 'POST';
@@ -490,6 +544,7 @@ export default function DriversPage() {
       });
       if (res.ok) {
         setFormData({ ...initialForm });
+        setDocumentUrls({});
         setEditingDriverId(null);
         setIsFormOpen(false);
         setActiveTab('Personal');
@@ -544,6 +599,12 @@ export default function DriversPage() {
       backgroundCheckDate: toDateStr(driver.backgroundCheckDate),
       saudiPoliceCheckDate: toDateStr(driver.saudiPoliceCheckDate),
       homeCountryClearanceDate: toDateStr(driver.homeCountryClearanceDate),
+    });
+    setDocumentUrls({
+      ...(driver.documentAttachmentUrls || {}),
+      ...(driver.medicalCertificateUrl && !driver.documentAttachmentUrls?.MEDICAL_CERTIFICATE
+        ? { MEDICAL_CERTIFICATE: driver.medicalCertificateUrl }
+        : {}),
     });
 
     setIsFormOpen(true);
@@ -716,12 +777,14 @@ export default function DriversPage() {
                   setIsFormOpen(false);
                   setEditingDriverId(null);
                   setFormData({ ...initialForm });
+                  setDocumentUrls({});
                 } else {
                   setIsFormOpen(true);
                   setActiveTab('Personal');
                   setError('');
                   setEditingDriverId(null);
                   setFormData({ ...initialForm });
+                  setDocumentUrls({});
                 }
               }}
               data-action="create"
@@ -968,6 +1031,55 @@ export default function DriversPage() {
                   </Field>
                   <div />
                 </div>
+
+                <h3 className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider pt-2">Identity & Residency Document Scans</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label="Iqama Document">
+                    <FileUploadField
+                      value={documentUrls.IQAMA || ''}
+                      onChange={url => setDocumentAttachment('IQAMA', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload Iqama copy"
+                    />
+                  </Field>
+                  <Field label="Saudi National ID Document">
+                    <FileUploadField
+                      value={documentUrls.NATIONAL_ID || ''}
+                      onChange={url => setDocumentAttachment('NATIONAL_ID', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload National ID copy"
+                    />
+                  </Field>
+                  <Field label="Border Entry Document">
+                    <FileUploadField
+                      value={documentUrls.BORDER_PERMIT || ''}
+                      onChange={url => setDocumentAttachment('BORDER_PERMIT', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload border entry document"
+                    />
+                  </Field>
+                  <Field label="Passport Copy">
+                    <FileUploadField
+                      value={documentUrls.PASSPORT || ''}
+                      onChange={url => setDocumentAttachment('PASSPORT', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload passport scan"
+                    />
+                  </Field>
+                  <Field label="Visa Document">
+                    <FileUploadField
+                      value={documentUrls.VISA || ''}
+                      onChange={url => setDocumentAttachment('VISA', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload visa scan"
+                    />
+                  </Field>
+                </div>
               </div>
             )}
 
@@ -1113,6 +1225,28 @@ export default function DriversPage() {
                   </Field>
                 </div>
 
+                <h3 className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider pt-2">Employment Documents</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label="Employment Contract Document">
+                    <FileUploadField
+                      value={documentUrls.EMPLOYMENT_CONTRACT || ''}
+                      onChange={url => setDocumentAttachment('EMPLOYMENT_CONTRACT', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload signed contract"
+                    />
+                  </Field>
+                  <Field label="GOSI Certificate">
+                    <FileUploadField
+                      value={documentUrls.GOSI_CERTIFICATE || ''}
+                      onChange={url => setDocumentAttachment('GOSI_CERTIFICATE', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload GOSI certificate"
+                    />
+                  </Field>
+                </div>
+
                 <Field label="Admin Notes">
                   <textarea className={inputClass + ' min-h-[80px] resize-y'} value={formData.notes} onChange={e => set('notes', e.target.value)} placeholder="Internal notes about this driver..." />
                 </Field>
@@ -1172,6 +1306,55 @@ export default function DriversPage() {
                     <input type="date" className={inputClass} value={formData.tgaCardExpiry} onChange={e => set('tgaCardExpiry', e.target.value)} />
                   </Field>
                 </div>
+
+                <h3 className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider pt-2">License & Certification Scans</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label="Driving License Document">
+                    <FileUploadField
+                      value={documentUrls.DRIVING_LICENSE || ''}
+                      onChange={url => setDocumentAttachment('DRIVING_LICENSE', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload driving license scan"
+                    />
+                  </Field>
+                  <Field label="TGA Operating Card Scan">
+                    <FileUploadField
+                      value={documentUrls.TGA_CARD || ''}
+                      onChange={url => setDocumentAttachment('TGA_CARD', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload TGA card scan"
+                    />
+                  </Field>
+                  <Field label="WASEL Registration Document">
+                    <FileUploadField
+                      value={documentUrls.WASEL_REGISTRATION || ''}
+                      onChange={url => setDocumentAttachment('WASEL_REGISTRATION', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload WASEL document"
+                    />
+                  </Field>
+                  <Field label="Hazmat Certificate">
+                    <FileUploadField
+                      value={documentUrls.HAZMAT_CERTIFICATE || ''}
+                      onChange={url => setDocumentAttachment('HAZMAT_CERTIFICATE', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload hazmat certificate"
+                    />
+                  </Field>
+                  <Field label="Defensive Driving Certificate">
+                    <FileUploadField
+                      value={documentUrls.DEFENSIVE_DRIVING_CERT || ''}
+                      onChange={url => setDocumentAttachment('DEFENSIVE_DRIVING_CERT', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload defensive driving cert"
+                    />
+                  </Field>
+                </div>
               </div>
             )}
 
@@ -1192,7 +1375,7 @@ export default function DriversPage() {
                   <Field label="Medical Certificate">
                     <FileUploadField
                       value={formData.medicalCertificateUrl}
-                      onChange={url => set('medicalCertificateUrl', url)}
+                      onChange={url => setDocumentAttachment('MEDICAL_CERTIFICATE', url)}
                       folder="drivers/medical"
                       accept="image/*,application/pdf"
                       placeholder="Upload medical certificate or paste URL"
@@ -1216,6 +1399,15 @@ export default function DriversPage() {
                     </select>
                   </Field>
                 </div>
+                <Field label="Drug Test Report Document">
+                  <FileUploadField
+                    value={documentUrls.DRUG_TEST || ''}
+                    onChange={url => setDocumentAttachment('DRUG_TEST', url)}
+                    folder="drivers/medical"
+                    accept="image/*,application/pdf"
+                    placeholder="Upload drug test report"
+                  />
+                </Field>
               </div>
             )}
 
@@ -1266,6 +1458,37 @@ export default function DriversPage() {
                 <div className="grid grid-cols-2 gap-4">
                   <Field label="SAHER Violations Count">
                     <input type="number" className={inputClass} value={formData.saherViolations} onChange={e => set('saherViolations', e.target.value)} placeholder="0" />
+                  </Field>
+                </div>
+
+                <h3 className="text-xs font-medium text-[var(--muted)] uppercase tracking-wider pt-2">Compliance Document Scans</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label="Background Check Document">
+                    <FileUploadField
+                      value={documentUrls.BACKGROUND_CHECK || ''}
+                      onChange={url => setDocumentAttachment('BACKGROUND_CHECK', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload background check report"
+                    />
+                  </Field>
+                  <Field label="Saudi Police Clearance Document">
+                    <FileUploadField
+                      value={documentUrls.SAUDI_POLICE_CLEARANCE || ''}
+                      onChange={url => setDocumentAttachment('SAUDI_POLICE_CLEARANCE', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload Saudi police clearance"
+                    />
+                  </Field>
+                  <Field label="Home Country Clearance Document">
+                    <FileUploadField
+                      value={documentUrls.HOME_COUNTRY_CLEARANCE || ''}
+                      onChange={url => setDocumentAttachment('HOME_COUNTRY_CLEARANCE', url)}
+                      folder="drivers/documents"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload home country clearance"
+                    />
                   </Field>
                 </div>
               </div>
@@ -1444,7 +1667,14 @@ export default function DriversPage() {
       )}
 
       {/* ── Detail Modal ── */}
-      {selectedDriver && <DriverDetail driver={selectedDriver} onClose={() => setSelectedDriver(null)} onEdit={() => handleEdit(selectedDriver)} />}
+      {selectedDriver && (
+        <DriverDetail
+          driver={selectedDriver}
+          onClose={() => setSelectedDriver(null)}
+          onEdit={() => handleEdit(selectedDriver)}
+          onDocumentsChanged={fetchData}
+        />
+      )}
     </div>
   );
 }

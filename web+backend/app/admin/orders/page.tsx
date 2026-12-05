@@ -14,29 +14,9 @@ import { CloseButton, PageHeader, Skeleton } from '@/components/ui/AdminPrimitiv
 import { PRIMARY_BUTTON_CLASS, SHARED_INPUT_CLASS } from '@/lib/ui-styles';
 import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
 import { FileUploadField } from '@/components/ui/FileUploadField';
-
-function parseOrderAttachmentDetails(rawValue?: string | null): {
-  photoUrl: string | null;
-  referenceUrl: string | null;
-} {
-  if (!rawValue || !rawValue.trim()) {
-    return { photoUrl: null, referenceUrl: null };
-  }
-  const trimmed = rawValue.trim();
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      const photoUrl = typeof parsed.photoUrl === 'string' && parsed.photoUrl ? parsed.photoUrl : null;
-      return { photoUrl, referenceUrl: null };
-    } catch {
-      return { photoUrl: null, referenceUrl: null };
-    }
-  }
-  if (trimmed.startsWith('/') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    return { photoUrl: null, referenceUrl: trimmed };
-  }
-  return { photoUrl: null, referenceUrl: null };
-}
+import { DocumentViewerModal } from '@/components/ui/DocumentViewerModal';
+import { parseOrderAttachmentProofs, type ParsedOrderProofItem } from '@/lib/order-proofs';
+import { extractSignatureSrc } from '@/lib/waybill';
 
 const MapDisplay = dynamic(() => import('@/components/MapDisplay'), {
   ssr: false,
@@ -370,6 +350,7 @@ function OrdersPageContent() {
   const [searchingAddress, setSearchingAddress] = useState(false);
   const [activeLocationIndex, setActiveLocationIndex] = useState<number | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [proofViewer, setProofViewer] = useState<{ url: string; title: string } | null>(null);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   type LocationType = 'PICKUP' | 'DROPOFF' | 'INTERMEDIATE';
@@ -577,11 +558,10 @@ function OrdersPageContent() {
   /* ─── Form Handlers ─── */
 
   const loadFullOrder = async (order: any) => {
-    if (order && typeof order.attachmentReferences === 'string') {
-      return order;
-    }
     try {
-      const response = await fetch(`/api/orders?id=${encodeURIComponent(order.id)}`);
+      const response = await fetch(`/api/orders?id=${encodeURIComponent(order.id)}`, {
+        cache: 'no-store',
+      });
       if (response.ok) {
         return await response.json();
       }
@@ -2027,33 +2007,203 @@ function OrdersPageContent() {
               </div>
 
               {(() => {
-                const attachmentInfo = parseOrderAttachmentDetails(selectedOrder.attachmentReferences);
-                const displayUrl = attachmentInfo.photoUrl || attachmentInfo.referenceUrl;
-                if (!displayUrl) {
+                const proofSummary = parseOrderAttachmentProofs(selectedOrder.attachmentReferences);
+                const isCompletedOrder = selectedOrder.status === 'DELIVERED';
+                const receiverSigSrc = extractSignatureSrc(proofSummary.receiverSignature);
+                const driverSigSrc = extractSignatureSrc(proofSummary.driverSignature);
+                const hasAnyProofContent =
+                  isCompletedOrder ||
+                  proofSummary.pickupProofs.length > 0 ||
+                  proofSummary.deliveryProofs.length > 0 ||
+                  proofSummary.otherProofs.length > 0 ||
+                  proofSummary.referenceUrls.length > 0 ||
+                  Boolean(receiverSigSrc) ||
+                  Boolean(driverSigSrc);
+
+                if (!hasAnyProofContent) {
                   return null;
                 }
-                return (
-                  <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)]/30">
-                    <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
-                        {attachmentInfo.photoUrl ? 'Proof Photo' : 'Order Attachment'}
-                      </h3>
-                      <a
-                        href={displayUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                      >
-                        <span>Open</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+
+                const renderProofCard = (
+                  proof: ParsedOrderProofItem,
+                  fallbackTitle: string
+                ) => {
+                  const photoUrl = proof.photoUrl;
+                  if (!photoUrl) {
+                    return null;
+                  }
+                  const isPdf = photoUrl.toLowerCase().includes('.pdf');
+                  return (
+                    <div
+                      key={proof.id}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--foreground)]">
+                          {fallbackTitle}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setProofViewer({ url: photoUrl, title: fallbackTitle })}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          <span>View Full</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {!isPdf ? (
+                        <button
+                          type="button"
+                          onClick={() => setProofViewer({ url: photoUrl, title: fallbackTitle })}
+                          className="block w-full text-left cursor-pointer group"
+                        >
+                          <img
+                            src={photoUrl}
+                            alt={fallbackTitle}
+                            className="w-full max-h-56 rounded-lg border border-[var(--border)] object-cover bg-black/5 group-hover:opacity-90 transition-opacity"
+                          />
+                        </button>
+                      ) : (
+                        <p className="text-xs text-[var(--muted)]">PDF attachment</p>
+                      )}
+                      <div className="text-[11px] text-[var(--muted)] space-y-0.5">
+                        {proof.receiverName && <div>Receiver: {proof.receiverName}</div>}
+                        {proof.locationAddress && <div className="truncate">{proof.locationAddress}</div>}
+                        {proof.timestamp && (
+                          <div>{new Date(proof.timestamp).toLocaleString()}</div>
+                        )}
+                        {proof.notes && <div className="text-[var(--foreground)]">{proof.notes}</div>}
+                      </div>
                     </div>
-                    {!displayUrl.toLowerCase().includes('.pdf') && (
-                      <img
-                        src={displayUrl}
-                        alt="Order attachment"
-                        className="max-h-48 rounded-lg border border-[var(--border)] object-contain"
-                      />
+                  );
+                };
+
+                return (
+                  <div className="space-y-4">
+                    {(isCompletedOrder ||
+                      proofSummary.pickupProofs.length > 0 ||
+                      proofSummary.deliveryProofs.length > 0) && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="p-4 rounded-xl border border-amber-500/20 bg-amber-500/5 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-amber-500">
+                              Pickup Proof
+                            </h3>
+                            <span className="text-[11px] text-[var(--muted)]">
+                              {proofSummary.pickupProofs.length}{' '}
+                              {proofSummary.pickupProofs.length === 1 ? 'photo' : 'photos'}
+                            </span>
+                          </div>
+                          {proofSummary.pickupProofs.length > 0 ? (
+                            <div className="space-y-3">
+                              {proofSummary.pickupProofs.map((proof, index) =>
+                                renderProofCard(
+                                  proof,
+                                  proofSummary.pickupProofs.length > 1
+                                    ? `Pickup Proof #${index + 1}`
+                                    : 'Pickup Proof Photo'
+                                )
+                              )}
+                            </div>
+                          ) : (
+                            <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)]/50 p-4 text-xs text-[var(--muted)] text-center">
+                              No pickup proof photo uploaded.
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="p-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-500">
+                              Delivery Proof (POD)
+                            </h3>
+                            <span className="text-[11px] text-[var(--muted)]">
+                              {proofSummary.deliveryProofs.length}{' '}
+                              {proofSummary.deliveryProofs.length === 1 ? 'photo' : 'photos'}
+                            </span>
+                          </div>
+                          {proofSummary.deliveryProofs.length > 0 ? (
+                            <div className="space-y-3">
+                              {proofSummary.deliveryProofs.map((proof, index) =>
+                                renderProofCard(
+                                  proof,
+                                  proofSummary.deliveryProofs.length > 1
+                                    ? `Delivery Proof #${index + 1}`
+                                    : 'Delivery Proof Photo'
+                                )
+                              )}
+                            </div>
+                          ) : (
+                            <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)]/50 p-4 text-xs text-[var(--muted)] text-center">
+                              No delivery proof photo uploaded.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {(proofSummary.otherProofs.length > 0 ||
+                      proofSummary.referenceUrls.length > 0 ||
+                      receiverSigSrc ||
+                      driverSigSrc) && (
+                      <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)]/30 space-y-3">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                          Attachments & Signatures
+                        </h3>
+                        {(driverSigSrc || receiverSigSrc) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {driverSigSrc && (
+                              <div className="p-3 rounded-lg border border-[var(--border)] bg-white text-neutral-900">
+                                <span className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                                  Driver Signature
+                                </span>
+                                <img
+                                  src={driverSigSrc}
+                                  alt="Driver Signature"
+                                  className="max-h-20 object-contain"
+                                />
+                              </div>
+                            )}
+                            {receiverSigSrc && (
+                              <div className="p-3 rounded-lg border border-[var(--border)] bg-white text-neutral-900">
+                                <span className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                                  Receiver Signature
+                                </span>
+                                <img
+                                  src={receiverSigSrc}
+                                  alt="Receiver Signature"
+                                  className="max-h-20 object-contain"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {proofSummary.otherProofs.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {proofSummary.otherProofs.map((proof, index) =>
+                              renderProofCard(proof, `Stop Proof #${index + 1}`)
+                            )}
+                          </div>
+                        )}
+                        {proofSummary.referenceUrls.map((refUrl, index) => (
+                          <div
+                            key={`${refUrl}-${index}`}
+                            className="flex items-center justify-between p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)]"
+                          >
+                            <span className="text-xs truncate mr-3">{refUrl}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProofViewer({ url: refUrl, title: 'Order Attachment' })
+                              }
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline shrink-0 cursor-pointer"
+                            >
+                              <span>Open</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 );
@@ -2069,6 +2219,12 @@ function OrdersPageContent() {
           </div>
         </div>
       )}
+      <DocumentViewerModal
+        isOpen={Boolean(proofViewer)}
+        fileUrl={proofViewer?.url || ''}
+        title={proofViewer?.title}
+        onClose={() => setProofViewer(null)}
+      />
     </div>
   );
 }

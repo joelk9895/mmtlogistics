@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   View,
@@ -18,68 +18,91 @@ import { api } from '@/services/api';
 import { AppleSymbol } from '@/components/glass/AppleSymbol';
 import { SignaturePadModal } from '@/components/SignaturePadModal';
 import { SignatureImage } from '@/components/SignatureImage';
+import {
+  buildWaybillStateFromOrder,
+  type WaybillDriverInput,
+  type WaybillOrderInput,
+} from '@/utils/waybill';
 
 export interface WaybillProps {
   visible: boolean;
   onClose: () => void;
-  order: any;
-  driver?: any;
+  order: WaybillOrderInput | null;
+  driver?: WaybillDriverInput | null;
+  onSignatureSaved?: (orderId: string, target: 'driver' | 'receiver', signatureData: string) => void;
 }
 
-export function WaybillModal({ visible, onClose, order, driver }: WaybillProps) {
+export function WaybillModal({ visible, onClose, order, driver, onSignatureSaved }: WaybillProps) {
   const insets = useSafeAreaInsets();
   const [isEditing, setIsEditing] = useState(false);
 
-  // Extract order locations
-  const locations = order?.locations || [];
-  const pickupLoc = locations.find((l: any) => l.type === 'PICKUP') || locations[0];
-  const dropoffLoc = [...locations].reverse().find((l: any) => l.type === 'DROPOFF') || locations[locations.length - 1];
+  const initialSheetState = buildWaybillStateFromOrder(order, driver);
 
-  const initialOrigin = pickupLoc ? [pickupLoc.address, pickupLoc.city].filter(Boolean).join(', ') : order?.pickupLocation || 'Riyadh Logistics Depot, Al Sulay';
-  const initialDestination = dropoffLoc ? [dropoffLoc.address, dropoffLoc.city].filter(Boolean).join(', ') : order?.dropoffLocation || 'Jeddah Distribution Center';
-  const initialDeliveryAddress = dropoffLoc ? [dropoffLoc.address, dropoffLoc.city].filter(Boolean).join(', ') : initialDestination;
+  const [serialNo, setSerialNo] = useState(initialSheetState.serialNo);
+  const [waybillDate, setWaybillDate] = useState(initialSheetState.waybillDate);
+  const [origin, setOrigin] = useState(initialSheetState.origin);
+  const [destination, setDestination] = useState(initialSheetState.destination);
+  const [customer, setCustomer] = useState(initialSheetState.customer);
+  const [deliveryAddress, setDeliveryAddress] = useState(initialSheetState.deliveryAddress);
+  const [vehicleName, setVehicleName] = useState(initialSheetState.vehicleName);
+  const [idNumber, setIdNumber] = useState(initialSheetState.idNumber);
+  const [driverName, setDriverName] = useState(initialSheetState.driverName);
+  const [mobileNumber, setMobileNumber] = useState(initialSheetState.mobileNumber);
+  const [truckNo, setTruckNo] = useState(initialSheetState.truckNo);
+  const [cargoDesc, setCargoDesc] = useState(initialSheetState.cargoDesc);
+  const [quantity, setQuantity] = useState(initialSheetState.quantity);
+  const [weight, setWeight] = useState(initialSheetState.weight);
+  const [requestedByName, setRequestedByName] = useState(initialSheetState.requestedByName);
+  const [requestedByPhone, setRequestedByPhone] = useState(initialSheetState.requestedByPhone);
+  const [approvedByName, setApprovedByName] = useState(initialSheetState.approvedByName);
+  const [approvedByPhone, setApprovedByPhone] = useState(initialSheetState.approvedByPhone);
+  const [receivedByName, setReceivedByName] = useState(initialSheetState.receivedByName);
+  const [receivedByPhone, setReceivedByPhone] = useState(initialSheetState.receivedByPhone);
+  const [inDateStr, setInDateStr] = useState(initialSheetState.inDateStr);
+  const [inTimeStr, setInTimeStr] = useState(initialSheetState.inTimeStr);
+  const [outDateStr, setOutDateStr] = useState(initialSheetState.outDateStr);
+  const [outTimeStr, setOutTimeStr] = useState(initialSheetState.outTimeStr);
+  const [remarks, setRemarks] = useState(initialSheetState.remarks);
 
-  const vehicle = order?.vehicle || driver?.primaryVehicle;
-  const driverObj = order?.driver || driver;
-
-  const orderDate = order?.createdAt ? new Date(order.createdAt) : new Date();
-  const initialDate = `${String(orderDate.getDate()).padStart(2, '0')} / ${String(orderDate.getMonth() + 1).padStart(2, '0')} / ${orderDate.getFullYear()}`;
-
-  const pickupTime = order?.actualPickup ? new Date(order.actualPickup) : null;
-  const deliveryTime = order?.actualDelivery ? new Date(order.actualDelivery) : null;
-
-  // Editable Form State
-  const [serialNo, setSerialNo] = useState(order?.waybillNumber || (order?.trackingNumber ? `WB-${order.trackingNumber.replace(/[^0-9]/g, '')}` : 'WB-102934'));
-  const [waybillDate, setWaybillDate] = useState(initialDate);
-  const [origin, setOrigin] = useState(initialOrigin);
-  const [destination, setDestination] = useState(initialDestination);
-  const [customer, setCustomer] = useState(order?.customer?.companyName || 'Almarai Food Logistics Co.');
-  const [deliveryAddress, setDeliveryAddress] = useState(initialDeliveryAddress);
-  const [vehicleName, setVehicleName] = useState(vehicle ? `${vehicle.make || ''} ${vehicle.model || ''}`.trim() : 'Mercedes-Benz Actros 2645');
-  const [idNumber, setIdNumber] = useState(driverObj?.iqamaNumber || driverObj?.nationalIdNumber || '2489110294');
-  const [driverName, setDriverName] = useState(driverObj ? `${driverObj.firstName} ${driverObj.lastName}`.trim() : 'Mohammed Al-Qahtani');
-  const [mobileNumber, setMobileNumber] = useState(driverObj?.phone || '+966 50 123 4567');
-  const [truckNo, setTruckNo] = useState([vehicle?.licensePlate, vehicle?.fleetNumber ? `(${vehicle.fleetNumber})` : ''].filter(Boolean).join(' ') || 'ر ز س 2468 (VH-001)');
-  const [cargoDesc, setCargoDesc] = useState(order?.cargoDescription || 'Chilled Dairy & Packaged Provisions. Controlled temperature at +4°C.');
-  const [quantity, setQuantity] = useState(order?.pallets ? `${order.pallets} Pallets` : '24 Pallets');
-  const [weight, setWeight] = useState(order?.weightKg ? `${order.weightKg.toLocaleString()} KG` : '14,200 KG');
-  const [requestedByName, setRequestedByName] = useState(order?.requestedBy || 'Dispatch Desk');
-  const [requestedByPhone, setRequestedByPhone] = useState('+966 11 200 4400');
-  const [approvedByName, setApprovedByName] = useState(order?.handledBy || 'Fleet Operations');
-  const [approvedByPhone, setApprovedByPhone] = useState('+966 50 619 0760');
-  const [receivedByName, setReceivedByName] = useState(order?.receiver || dropoffLoc?.contactName || 'Tariq Mansoor');
-  const [receivedByPhone, setReceivedByPhone] = useState(dropoffLoc?.contactPhone || '+966 55 987 6543');
-  const [inDateStr, setInDateStr] = useState(pickupTime ? `${String(pickupTime.getDate()).padStart(2, '0')}/${String(pickupTime.getMonth() + 1).padStart(2, '0')}/${pickupTime.getFullYear()}` : '24/11/2026');
-  const [inTimeStr, setInTimeStr] = useState(pickupTime ? pickupTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '08:30 AM');
-  const [outDateStr, setOutDateStr] = useState(deliveryTime ? `${String(deliveryTime.getDate()).padStart(2, '0')}/${String(deliveryTime.getMonth() + 1).padStart(2, '0')}/${deliveryTime.getFullYear()}` : '24/11/2026');
-  const [outTimeStr, setOutTimeStr] = useState(deliveryTime ? deliveryTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '02:45 PM');
-  const [remarks, setRemarks] = useState(order?.notes || 'Goods verified and cleared for transit under Saudi Transport Authority regulations.');
-
-  // Handwritten Signature States
   const [signatureModalVisible, setSignatureModalVisible] = useState(false);
   const [signatureTarget, setSignatureTarget] = useState<'driver' | 'receiver'>('receiver');
-  const [driverSignature, setDriverSignature] = useState<string | null>(order?.driverSignature || null);
-  const [receiverSignature, setReceiverSignature] = useState<string | null>(order?.receiverSignature || null);
+  const [driverSignature, setDriverSignature] = useState<string | null>(initialSheetState.driverSignature);
+  const [receiverSignature, setReceiverSignature] = useState<string | null>(initialSheetState.receiverSignature);
+
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const nextState = buildWaybillStateFromOrder(order, driver);
+    setSerialNo(nextState.serialNo);
+    setWaybillDate(nextState.waybillDate);
+    setOrigin(nextState.origin);
+    setDestination(nextState.destination);
+    setCustomer(nextState.customer);
+    setDeliveryAddress(nextState.deliveryAddress);
+    setVehicleName(nextState.vehicleName);
+    setIdNumber(nextState.idNumber);
+    setDriverName(nextState.driverName);
+    setMobileNumber(nextState.mobileNumber);
+    setTruckNo(nextState.truckNo);
+    setCargoDesc(nextState.cargoDesc);
+    setQuantity(nextState.quantity);
+    setWeight(nextState.weight);
+    setRequestedByName(nextState.requestedByName);
+    setRequestedByPhone(nextState.requestedByPhone);
+    setApprovedByName(nextState.approvedByName);
+    setApprovedByPhone(nextState.approvedByPhone);
+    setReceivedByName(nextState.receivedByName);
+    setReceivedByPhone(nextState.receivedByPhone);
+    setInDateStr(nextState.inDateStr);
+    setInTimeStr(nextState.inTimeStr);
+    setOutDateStr(nextState.outDateStr);
+    setOutTimeStr(nextState.outTimeStr);
+    setRemarks(nextState.remarks);
+    setDriverSignature(nextState.driverSignature);
+    setReceiverSignature(nextState.receiverSignature);
+    setIsEditing(false);
+  }, [visible, order, driver]);
 
   const handlePrintPdf = async () => {
     try {
@@ -555,7 +578,7 @@ export function WaybillModal({ visible, onClose, order, driver }: WaybillProps) 
                     <Text style={styles.stampCircleBrand}>MAALAM AL MUDUN</Text>
                     <Text style={styles.stampCircleTitle}>MMT LOGISTICS</Text>
                     <Text style={styles.stampCircleCr}>CR: 1013501667</Text>
-                    <Text style={styles.stampCircleApproved}>★ CERTIFIED ★</Text>
+                    <Text style={styles.stampCircleApproved}>★ APPROVED ★</Text>
                   </View>
                   <Text style={styles.stampWatermark}>Remarks and Company Stamp</Text>
                 </View>
@@ -616,11 +639,44 @@ export function WaybillModal({ visible, onClose, order, driver }: WaybillProps) 
         <SignaturePadModal
           visible={signatureModalVisible}
           onClose={() => setSignatureModalVisible(false)}
-          onSave={(sigDataUrl) => {
-            if (signatureTarget === 'driver') {
+          onSave={async (sigDataUrl) => {
+            const targetRole = signatureTarget;
+            if (targetRole === 'driver') {
               setDriverSignature(sigDataUrl);
             } else {
               setReceiverSignature(sigDataUrl);
+            }
+
+            if (!order?.id) {
+              return;
+            }
+
+            const attachmentPayload = JSON.stringify(
+              targetRole === 'driver'
+                ? {
+                    type: 'WAYBILL_SIGNATURE',
+                    driverSignatureUri: sigDataUrl,
+                    timestamp: new Date().toISOString(),
+                  }
+                : {
+                    type: 'WAYBILL_SIGNATURE',
+                    signatureUri: sigDataUrl,
+                    receiverName: receivedByName.trim() || undefined,
+                    timestamp: new Date().toISOString(),
+                  }
+            );
+
+            try {
+              await api.updateJobStatus(order.id, {
+                attachmentReferences: attachmentPayload,
+                ...(targetRole === 'driver'
+                  ? { driverSignature: sigDataUrl }
+                  : { receiverSignature: sigDataUrl }),
+              });
+              onSignatureSaved?.(order.id, targetRole, sigDataUrl);
+            } catch (error: unknown) {
+              const message = error instanceof Error ? error.message : 'Could not save signature to server.';
+              Alert.alert('Signature Save Failed', message);
             }
           }}
           title={signatureTarget === 'driver' ? 'Driver Signature · توقيع السائق' : 'Receiver Signature · توقيع المستلم'}

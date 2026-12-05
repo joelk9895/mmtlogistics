@@ -8,14 +8,36 @@ import {
   validateUploadFile,
 } from '@/lib/storage';
 
+const MULTIPART_ENVELOPE_ALLOWANCE_BYTES = 256 * 1024;
+
 export async function POST(request: Request) {
   const authError = await authenticate(request, OPERATIONAL_ROLES);
   if (authError) {
     return authError;
   }
 
+  const rawContentLength = request.headers.get('content-length');
+  if (rawContentLength) {
+    const contentLength = Number(rawContentLength);
+    if (Number.isFinite(contentLength) && contentLength > MAX_PROXY_UPLOAD_BYTES + MULTIPART_ENVELOPE_ALLOWANCE_BYTES) {
+      return NextResponse.json(
+        { success: false, error: 'File exceeds the 4.5 MB server upload limit' },
+        { status: 413 }
+      );
+    }
+  }
+
+  let formData: FormData;
   try {
-    const formData = await request.formData();
+    formData = await request.formData();
+  } catch {
+    return NextResponse.json(
+      { success: false, error: 'Invalid or oversized multipart upload payload' },
+      { status: 400 }
+    );
+  }
+
+  try {
     const fileEntry = formData.get('file');
     const folderEntry = formData.get('folder');
     const file = fileEntry instanceof File ? fileEntry : null;
@@ -33,7 +55,8 @@ export async function POST(request: Request) {
     });
 
     if (!validation.ok) {
-      return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
+      const status = file.size > MAX_PROXY_UPLOAD_BYTES ? 413 : 400;
+      return NextResponse.json({ success: false, error: validation.error }, { status });
     }
 
     const bytes = await file.arrayBuffer();

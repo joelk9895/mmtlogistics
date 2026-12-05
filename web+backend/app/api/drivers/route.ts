@@ -3,8 +3,20 @@ import prisma from '@/lib/prisma';
 import { authenticate } from '@/lib/auth';
 import { effectiveDriverStatus, isCurrentlyOnLeave } from '@/lib/driver-availability';
 import { getPlatformSettings } from '@/lib/platform-settings';
-import { CACHE_TAG_DRIVERS, CACHE_TAG_STATS, invalidateApiCacheTags } from '@/lib/api-cache';
+import {
+  buildDriverCacheTag,
+  CACHE_TAG_DRIVERS,
+  CACHE_TAG_DRIVER_ALL,
+  CACHE_TAG_STATS,
+  invalidateApiCacheTags,
+} from '@/lib/api-cache';
 import { respondWithCachedPayload } from '@/lib/api-response';
+import {
+  buildDocumentAttachmentMapFromStored,
+  buildDriverDocumentChecklist,
+  summarizeDriverDocumentChecklist,
+} from '@/lib/driver-documents';
+import { syncDriverFormDocumentAttachments } from '@/lib/driver-document-store';
 
 async function generateEmployeeId(): Promise<string> {
   const lastDriver = await prisma.driver.findFirst({
@@ -99,21 +111,29 @@ export async function GET(request: Request) {
             leaves: {
               where: { status: 'APPROVED' },
             },
+            documents: {
+              orderBy: { createdAt: 'desc' },
+            },
             _count: {
               select: { leaves: { where: { status: 'PENDING' } } },
             },
           },
           orderBy: { createdAt: 'desc' },
         }), getPlatformSettings()]);
-        return drivers.map((driver) => ({
-          ...driver,
-          effectiveAnnualLeaveAllowance: driver.usePlatformLeaveAllowance ? settings.defaultAnnualLeaveDays : (driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays),
-          effectiveMonthlyAllowance: driver.monthlyAllowance ?? settings.defaultMonthlyAllowance,
-          currentLeaves: driver.leaves.filter((leave) =>
-            leave.status === 'APPROVED' && leave.startDate <= now && leave.endDate >= now
-          ),
-          status: effectiveDriverStatus(driver.status, isCurrentlyOnLeave(driver.leaves, now)),
-        }));
+        return drivers.map((driver) => {
+          const checklist = buildDriverDocumentChecklist(driver, driver.documents);
+          return {
+            ...driver,
+            effectiveAnnualLeaveAllowance: driver.usePlatformLeaveAllowance ? settings.defaultAnnualLeaveDays : (driver.annualLeaveAllowance ?? settings.defaultAnnualLeaveDays),
+            effectiveMonthlyAllowance: driver.monthlyAllowance ?? settings.defaultMonthlyAllowance,
+            currentLeaves: driver.leaves.filter((leave) =>
+              leave.status === 'APPROVED' && leave.startDate <= now && leave.endDate >= now
+            ),
+            status: effectiveDriverStatus(driver.status, isCurrentlyOnLeave(driver.leaves, now)),
+            documentAttachmentUrls: buildDocumentAttachmentMapFromStored(driver, driver.documents),
+            documentSummary: summarizeDriverDocumentChecklist(checklist),
+          };
+        });
       }
     );
   } catch (error) {
@@ -241,7 +261,9 @@ export async function POST(request: Request) {
       },
     });
 
-    invalidateApiCacheTags([CACHE_TAG_DRIVERS, CACHE_TAG_STATS]);
+    await syncDriverFormDocumentAttachments(driver.id, driver, body.documentUrls);
+
+    invalidateApiCacheTags([CACHE_TAG_DRIVERS, CACHE_TAG_DRIVER_ALL, buildDriverCacheTag(driver.id), CACHE_TAG_STATS]);
     return NextResponse.json(driver, { status: 201 });
   } catch (error: any) {
     console.error('Failed to create driver:', error);

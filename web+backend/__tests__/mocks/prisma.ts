@@ -87,6 +87,28 @@ export const prismaState = {
   vendorDelete: async (args: any): Promise<any> => ({
     id: args?.where?.id || 'vnd-1',
   }),
+  driverDocumentFindMany: async (_args: any): Promise<any[]> => [],
+  driverDocumentFindFirst: async (_args: any): Promise<any> => null,
+  driverDocumentCreate: async (args: any): Promise<any> => ({
+    id: 'ddoc-1',
+    createdAt: new Date('2026-12-05T00:00:00Z'),
+    ...args?.data,
+  }),
+  driverDocumentUpdate: async (args: any): Promise<any> => ({
+    id: args?.where?.id || 'ddoc-1',
+    createdAt: new Date('2026-12-05T00:00:00Z'),
+    ...args?.data,
+  }),
+  driverDocumentDelete: async (args: any): Promise<any> => ({
+    id: args?.where?.id || 'ddoc-1',
+  }),
+  driverDocumentDeleteMany: async (_args: any): Promise<any> => ({ count: 0 }),
+  vehicleDocumentFindMany: async (_args: any): Promise<any[]> => [],
+  vehicleDocumentCreate: async (args: any): Promise<any> => ({
+    id: 'vdoc-1',
+    createdAt: new Date('2026-12-05T00:00:00Z'),
+    ...args?.data,
+  }),
 };
 
 const prisma = {
@@ -152,6 +174,18 @@ const prisma = {
     create: (args: any) => prismaState.vendorCreate(args),
     update: (args: any) => prismaState.vendorUpdate(args),
     delete: (args: any) => prismaState.vendorDelete(args),
+  },
+  driverDocument: {
+    findMany: (args: any) => prismaState.driverDocumentFindMany(args),
+    findFirst: (args: any) => prismaState.driverDocumentFindFirst(args),
+    create: (args: any) => prismaState.driverDocumentCreate(args),
+    update: (args: any) => prismaState.driverDocumentUpdate(args),
+    delete: (args: any) => prismaState.driverDocumentDelete(args),
+    deleteMany: (args: any) => prismaState.driverDocumentDeleteMany(args),
+  },
+  vehicleDocument: {
+    findMany: (args: any) => prismaState.vehicleDocumentFindMany(args),
+    create: (args: any) => prismaState.vehicleDocumentCreate(args),
   },
 };
 

@@ -10,6 +10,25 @@ import {
 } from '@/lib/api-cache';
 import { respondWithCachedPayload } from '@/lib/api-response';
 import { OPERATIONAL_ROLES, isRoleAuthorized } from '@/lib/auth-policy';
+import {
+  buildDriverDocumentChecklist,
+  buildIdentityOverviewWithDocumentUrls,
+  isValidVehicleDocumentType,
+  parseDriverDocumentInput,
+  summarizeDriverDocumentChecklist,
+} from '@/lib/driver-documents';
+import { saveDriverDocumentRecord } from '@/lib/driver-document-store';
+
+async function resolveDriverIdForSession(userId: string, sessionDriverId?: string): Promise<string | null> {
+  if (sessionDriverId) {
+    return sessionDriverId;
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { driverId: true },
+  });
+  return user?.driverId || null;
+}
 
 export async function GET(request: Request) {
   try {
@@ -22,15 +41,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    let driverId = session.driverId;
-    if (!driverId) {
-      const user = await prisma.user.findUnique({
-        where: { id: session.userId },
-        select: { driverId: true },
-      });
-      driverId = user?.driverId || undefined;
-    }
-
+    const driverId = await resolveDriverIdForSession(session.userId, session.driverId);
     if (!driverId) {
       return NextResponse.json({ error: 'No associated driver account' }, { status: 400 });
     }
@@ -60,32 +71,37 @@ export async function GET(request: Request) {
           return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
         }
 
-        const identityDocs = {
-          iqamaNumber: driver.iqamaNumber,
-          iqamaExpiryDate: driver.iqamaExpiryDate,
-          nationalIdNumber: driver.nationalIdNumber,
-          licenseNumber: driver.licenseNumber,
-          licenseType: driver.licenseType,
-          licenseExpiryDate: driver.licenseExpiryDate,
-          tgaCardNumber: driver.tgaCardNumber,
-          tgaCardExpiry: driver.tgaCardExpiry,
-          medicalCertExpiry: driver.medicalCertExpiry,
-          medicalCertificateUrl: driver.medicalCertificateUrl,
-          medicalFitness: driver.medicalFitness,
-        };
+        const checklist = buildDriverDocumentChecklist(driver, driver.documents);
+        const summary = summarizeDriverDocumentChecklist(checklist);
+        const identityOverview = buildIdentityOverviewWithDocumentUrls(driver, driver.documents);
 
         return {
           driverDocuments: driver.documents,
-          identityOverview: identityDocs,
-          vehicle: driver.primaryVehicle ? {
-            id: driver.primaryVehicle.id,
-            licensePlate: driver.primaryVehicle.licensePlate,
-            make: driver.primaryVehicle.make,
-            model: driver.primaryVehicle.model,
-            year: driver.primaryVehicle.year,
-            vehicleDocuments: driver.primaryVehicle.vehicleDocuments,
-            istimaraExpiry: driver.primaryVehicle.istimaraExpiry,
-          } : null,
+          checklist,
+          summary,
+          identityOverview,
+          vehicle: driver.primaryVehicle
+            ? {
+                id: driver.primaryVehicle.id,
+                fleetNumber: driver.primaryVehicle.fleetNumber,
+                licensePlate: driver.primaryVehicle.licensePlate,
+                make: driver.primaryVehicle.make,
+                model: driver.primaryVehicle.model,
+                year: driver.primaryVehicle.year,
+                vehicleDocuments: driver.primaryVehicle.vehicleDocuments,
+                istimaraNumber: driver.primaryVehicle.istimaraNumber,
+                istimaraExpiry: driver.primaryVehicle.istimaraExpiry,
+                insuranceProvider: driver.primaryVehicle.insuranceProvider,
+                insurancePolicyNo: driver.primaryVehicle.insurancePolicyNo,
+                insuranceExpiryDate: driver.primaryVehicle.insuranceExpiryDate,
+                tgaOperationCardNumber: driver.primaryVehicle.tgaOperationCardNumber,
+                tgaOperationCardExpiry: driver.primaryVehicle.tgaOperationCardExpiry,
+                lastMvpiDate: driver.primaryVehicle.lastMvpiDate,
+                nextMvpiDate: driver.primaryVehicle.nextMvpiDate,
+                mvpiResult: driver.primaryVehicle.mvpiResult,
+                waselConnected: driver.primaryVehicle.waselConnected,
+              }
+            : null,
         };
       }
     );
@@ -106,25 +122,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    let driverId = session.driverId;
-    if (!driverId) {
-      const user = await prisma.user.findUnique({
-        where: { id: session.userId },
-        select: { driverId: true },
-      });
-      driverId = user?.driverId || undefined;
-    }
-
+    const driverId = await resolveDriverIdForSession(session.userId, session.driverId);
     if (!driverId) {
       return NextResponse.json({ error: 'No associated driver account' }, { status: 400 });
     }
 
-    const body = await request.json();
-    const { docType, title, fileUrl, referenceNo, issueDate, expiryDate, notes, forVehicle } = body;
-
-    if (!title) {
-      return NextResponse.json({ error: 'Title is required' }, { status: 400 });
+    const rawBody = await request.json();
+    const parsedInput = parseDriverDocumentInput(rawBody);
+    if (!parsedInput.ok) {
+      return NextResponse.json({ error: parsedInput.error }, { status: 400 });
     }
+
+    const { docType, title, fileUrl, referenceNo, issueDate, expiryDate, notes, forVehicle, replaceExistingType } =
+      parsedInput.value;
 
     if (forVehicle) {
       const driver = await prisma.driver.findUnique({
@@ -136,16 +146,25 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'No primary vehicle assigned to driver' }, { status: 400 });
       }
 
+      const rawVehicleDocType =
+        rawBody && typeof rawBody === 'object' && 'docType' in rawBody && typeof rawBody.docType === 'string'
+          ? rawBody.docType
+          : 'OTHER';
+
+      if (!isValidVehicleDocumentType(rawVehicleDocType)) {
+        return NextResponse.json({ error: 'Unsupported vehicle document type' }, { status: 400 });
+      }
+
       const vehicleDoc = await prisma.vehicleDocument.create({
         data: {
           vehicleId: driver.primaryVehicle.id,
-          documentType: docType || 'OTHER',
+          documentType: rawVehicleDocType,
           title,
-          fileUrl: fileUrl || null,
-          referenceNo: referenceNo || null,
-          issueDate: issueDate ? new Date(issueDate) : null,
-          expiryDate: expiryDate ? new Date(expiryDate) : null,
-          notes: notes || null,
+          fileUrl,
+          referenceNo,
+          issueDate,
+          expiryDate,
+          notes,
         },
       });
 
@@ -153,17 +172,25 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, document: vehicleDoc });
     }
 
-    const driverDoc = await prisma.driverDocument.create({
-      data: {
-        driverId,
-        docType: docType || 'OTHER',
-        title,
-        fileUrl: fileUrl || null,
-        referenceNo: referenceNo || null,
-        issueDate: issueDate ? new Date(issueDate) : null,
-        expiryDate: expiryDate ? new Date(expiryDate) : null,
-        notes: notes || null,
-      },
+    const driver = await prisma.driver.findUnique({
+      where: { id: driverId },
+    });
+
+    if (!driver) {
+      return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+    }
+
+    const driverDoc = await saveDriverDocumentRecord({
+      driverId,
+      driverProfile: driver,
+      docType,
+      title,
+      fileUrl,
+      referenceNo,
+      issueDate,
+      expiryDate,
+      notes,
+      replaceExistingType,
     });
 
     invalidateApiCacheTags([buildDriverCacheTag(driverId), CACHE_TAG_DRIVER_ALL, CACHE_TAG_DRIVERS]);

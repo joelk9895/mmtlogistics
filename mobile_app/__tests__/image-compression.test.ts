@@ -56,4 +56,22 @@ describe('utils/image-compression', () => {
     assert.equal(result.wasCompressed, false);
     assert.equal(result.uri, 'file:///tmp/defect.jpg');
   });
+
+  it('converts HEIC compliance photos to JPEG and infers missing MIME types from file names', async () => {
+    const converted = await (
+      mobileJiti(path.join(mobileRoot, 'src/utils/image-compression.ts')) as typeof import('../src/utils/image-compression')
+    ).compressImageForFolder('file:///tmp/iqama.HEIC', 'image/heic', 'drivers/documents', 'iqama.HEIC');
+
+    assert.equal(converted.mimeType, 'image/jpeg');
+    assert.equal(converted.fileName, 'iqama.jpg');
+    assert.equal(converted.wasCompressed, false);
+    assert.equal(manipulatorState.calls.length, 1);
+
+    const compressionHelpers = mobileJiti(
+      path.join(mobileRoot, 'src/utils/image-compression.ts')
+    ) as typeof import('../src/utils/image-compression');
+    assert.equal(compressionHelpers.inferUploadMimeType('passport.png', 'application/octet-stream'), 'image/png');
+    assert.equal(compressionHelpers.ensureUploadFileExtension('scan', 'application/pdf'), 'scan.pdf');
+    assert.equal(compressionHelpers.isHeicImage('image/heif', 'photo.jpg'), true);
+  });
 });

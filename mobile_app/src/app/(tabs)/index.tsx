@@ -35,6 +35,9 @@ import { verifyLocationWithinBuffer, formatDistance } from '@/utils/geo';
 import { WaybillModal } from '@/components/WaybillModal';
 import { SignaturePadModal } from '@/components/SignaturePadModal';
 import { SignatureImage } from '@/components/SignatureImage';
+import { StorageImage } from '@/components/StorageImage';
+import { buildWaybillStateFromOrder, resolveOrderForWaybill } from '@/utils/waybill';
+import { extractMobileOrderProofs, hasAnyOrderProofPhotos } from '@/utils/order-proofs';
 
 export interface DriverTask {
   id: string;
@@ -68,10 +71,15 @@ export interface DriverTask {
 const ManifestOrderRow = memo(function ManifestOrderRow({
   item,
   onOpenWaybill,
+  onOpenProofs,
 }: {
   item: any;
   onOpenWaybill: (order: any) => void;
+  onOpenProofs: (order: any) => void;
 }) {
+  const showProofsButton =
+    item.status === 'DELIVERED' || hasAnyOrderProofPhotos(item.attachmentReferences);
+
   return (
     <View style={styles.manifestItemRow}>
       <View style={{ flex: 1 }}>
@@ -80,6 +88,16 @@ const ManifestOrderRow = memo(function ManifestOrderRow({
           {item.customer?.companyName || 'General Freight'}
         </Text>
       </View>
+      {showProofsButton && (
+        <TouchableOpacity
+          style={styles.manifestProofMiniBtn}
+          onPress={() => onOpenProofs(item)}
+          activeOpacity={0.7}
+        >
+          <AppleSymbol iosName="photo.on.rectangle.angled" fallbackName="images-outline" size={12} color="#30D158" />
+          <Text style={styles.manifestProofMiniText}>Proofs</Text>
+        </TouchableOpacity>
+      )}
       <TouchableOpacity
         style={styles.manifestWaybillMiniBtn}
         onPress={() => onOpenWaybill(item)}
@@ -98,7 +116,7 @@ const ManifestOrderRow = memo(function ManifestOrderRow({
 export default function DriverConsoleScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { driver } = useAuth();
+  const { driver, logout } = useAuth();
   const { isTracking } = useLocationStatus();
   const [jobs, setJobs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -136,19 +154,36 @@ export default function DriverConsoleScreen() {
   // Waybill Consignment Note State
   const [waybillModalVisible, setWaybillModalVisible] = useState(false);
   const [selectedWaybillOrder, setSelectedWaybillOrder] = useState<any>(null);
+  const [orderProofsTarget, setOrderProofsTarget] = useState<any>(null);
 
   // Handwritten POD Signature State
   const [podSignatureUri, setPodSignatureUri] = useState<string | null>(null);
   const [podSignatureModalVisible, setPodSignatureModalVisible] = useState(false);
 
-  const handleOpenWaybill = (taskOrOrder: any) => {
-    setSelectedWaybillOrder(taskOrOrder?.order || taskOrOrder);
-    setWaybillModalVisible(true);
+  const handleLogoutPress = () => {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && !window.confirm('Are you sure you want to log out?')) {
+        return;
+      }
+      void logout();
+      return;
+    }
+
+    Alert.alert('Log Out', 'Are you sure you want to log out of your driver account?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Log Out',
+        style: 'destructive',
+        onPress: () => {
+          void logout();
+        },
+      },
+    ]);
   };
 
-  const fetchJobs = useCallback(async () => {
+  const fetchJobs = useCallback(async (bypassCache = false) => {
     try {
-      const res = await api.getJobs();
+      const res = await api.getJobs(undefined, bypassCache);
       if (res?.orders) {
         setJobs(res.orders);
       }
@@ -166,7 +201,7 @@ export default function DriverConsoleScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchJobs();
+    fetchJobs(true);
   };
 
   /**
@@ -412,6 +447,8 @@ export default function DriverConsoleScreen() {
       const task = activeTaskToComplete;
       const nowIso = new Date().toISOString();
 
+      const activeSignature = podSignatureUri || savedTaskSignature;
+
       const proofArtifact: ProofAttachment = await processAndUploadProof(proofPhotoUri, {
         orderId: task.orderId,
         taskType: task.taskType,
@@ -419,14 +456,14 @@ export default function DriverConsoleScreen() {
         locationAddress: task.address,
         receiverName: receiverOrContactName.trim() || undefined,
         notes: proofNotes.trim() || undefined,
-        signatureUri: podSignatureUri,
+        signatureUri: activeSignature,
       });
 
       const payload: any = {
         completedLocationId: task.locationId,
         locationNotes: proofNotes.trim() || undefined,
         attachmentReferences: JSON.stringify(proofArtifact),
-        receiverSignature: podSignatureUri || undefined,
+        receiverSignature: activeSignature || undefined,
       };
 
       if (task.isPickup) {
@@ -459,7 +496,8 @@ export default function DriverConsoleScreen() {
 
       setProofModalVisible(false);
       setActiveTaskToComplete(null);
-      await fetchJobs();
+      setPodSignatureUri(null);
+      await fetchJobs(true);
 
       Alert.alert(
         'Task Completed!',
@@ -483,9 +521,85 @@ export default function DriverConsoleScreen() {
     [jobs, jobListFilter]
   );
 
-  const handleOpenWaybillCallback = useCallback((order: any) => {
-    handleOpenWaybill(order);
-  }, []);
+  const savedTaskSignature = useMemo(
+    () => (currentTask?.order ? buildWaybillStateFromOrder(currentTask.order, driver).receiverSignature : null),
+    [currentTask?.order, driver]
+  );
+
+  const effectiveTaskSignature = podSignatureUri || savedTaskSignature;
+
+  const handleSaveHomeHandoverSignature = useCallback(
+    async (sigDataUrl: string) => {
+      setPodSignatureUri(sigDataUrl);
+      if (!currentTask?.orderId) {
+        return;
+      }
+
+      try {
+        await api.updateJobStatus(currentTask.orderId, {
+          receiverSignature: sigDataUrl,
+          attachmentReferences: JSON.stringify({
+            type: 'HANDOVER_SIGNATURE',
+            signatureUri: sigDataUrl,
+            receiverName: receiverOrContactName.trim() || currentTask.contactName || undefined,
+            timestamp: new Date().toISOString(),
+          }),
+        });
+        await fetchJobs(true);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : 'Could not save signature to server.';
+        Alert.alert('Signature Save Failed', message);
+      }
+    },
+    [currentTask?.orderId, currentTask?.contactName, receiverOrContactName, fetchJobs]
+  );
+
+  const handleWaybillSignatureSaved = useCallback(
+    (orderId: string, target: 'driver' | 'receiver', sigDataUrl: string) => {
+      setSelectedWaybillOrder((prev: any) =>
+        prev && prev.id === orderId
+          ? {
+              ...prev,
+              ...(target === 'driver' ? { driverSignature: sigDataUrl } : { receiverSignature: sigDataUrl }),
+            }
+          : prev
+      );
+      if (target === 'receiver' && currentTask?.orderId === orderId) {
+        setPodSignatureUri(sigDataUrl);
+      }
+      void fetchJobs(true);
+    },
+    [currentTask?.orderId, fetchJobs]
+  );
+
+  const handleOpenWaybill = useCallback(
+    (taskOrOrder: any) => {
+      const freshestOrder = resolveOrderForWaybill(
+        jobs,
+        taskOrOrder,
+        currentTask?.orderId ?? null,
+        podSignatureUri
+      );
+      setSelectedWaybillOrder(freshestOrder);
+      setWaybillModalVisible(true);
+    },
+    [jobs, currentTask?.orderId, podSignatureUri]
+  );
+
+  const handleOpenWaybillCallback = useCallback(
+    (order: any) => {
+      handleOpenWaybill(order);
+    },
+    [handleOpenWaybill]
+  );
+
+  const handleOpenOrderProofs = useCallback(
+    (order: any) => {
+      const freshestOrder = resolveOrderForWaybill(jobs, order);
+      setOrderProofsTarget(freshestOrder);
+    },
+    [jobs]
+  );
 
   return (
     <View style={styles.container}>
@@ -546,23 +660,42 @@ export default function DriverConsoleScreen() {
                 </View>
               </View>
             </View>
-            <TouchableOpacity
-              onPress={onRefresh}
-              disabled={refreshing}
-              style={styles.refreshBtn}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              {refreshing ? (
-                <ActivityIndicator size="small" color="#0A84FF" />
-              ) : (
+            <View style={styles.headerActionGroup}>
+              <TouchableOpacity
+                onPress={onRefresh}
+                disabled={refreshing}
+                style={styles.refreshBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityLabel="Refresh jobs"
+              >
+                {refreshing ? (
+                  <ActivityIndicator size="small" color="#0A84FF" />
+                ) : (
+                  <AppleSymbol
+                    iosName="arrow.clockwise"
+                    fallbackName="sync"
+                    size={16}
+                    color="#8E8E93"
+                  />
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleLogoutPress}
+                style={styles.logoutBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Log out"
+              >
                 <AppleSymbol
-                  iosName="arrow.clockwise"
-                  fallbackName="sync"
-                  size={16}
-                  color="#8E8E93"
+                  iosName="rectangle.portrait.and.arrow.right"
+                  fallbackName="log-out-outline"
+                  size={14}
+                  color="#FF453A"
                 />
-              )}
-            </TouchableOpacity>
+                <Text style={styles.logoutBtnText}>Logout</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
 
@@ -779,7 +912,7 @@ export default function DriverConsoleScreen() {
               <TouchableOpacity
                 style={[
                   styles.homeSignatureTriggerRow,
-                  podSignatureUri && styles.homeSignatureTriggerRowSuccess,
+                  effectiveTaskSignature && styles.homeSignatureTriggerRowSuccess,
                 ]}
                 onPress={() => {
                   Keyboard.dismiss();
@@ -788,26 +921,26 @@ export default function DriverConsoleScreen() {
                 activeOpacity={0.8}
               >
                 <View style={styles.homeSignatureLeft}>
-                  <View style={[styles.homeSignatureIconPill, podSignatureUri && styles.homeSignatureIconPillSuccess]}>
+                  <View style={[styles.homeSignatureIconPill, effectiveTaskSignature && styles.homeSignatureIconPillSuccess]}>
                     <AppleSymbol
-                      iosName={podSignatureUri ? "checkmark.seal.fill" : "pencil.tip.crop.circle.badge.plus"}
-                      fallbackName={podSignatureUri ? "checkmark" : "pencil"}
+                      iosName={effectiveTaskSignature ? "checkmark.seal.fill" : "pencil.tip.crop.circle.badge.plus"}
+                      fallbackName={effectiveTaskSignature ? "checkmark" : "pencil"}
                       size={16}
                       color="#FFFFFF"
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.homeSignatureTitle, podSignatureUri && { color: MinimalTheme.success }]}>
-                      {podSignatureUri ? 'Handwritten Signature Captured ✓' : 'Add Signature · توقيع الاستلام'}
+                    <Text style={[styles.homeSignatureTitle, effectiveTaskSignature && { color: MinimalTheme.success }]}>
+                      {effectiveTaskSignature ? 'Handwritten Signature Captured ✓' : 'Add Signature · توقيع الاستلام'}
                     </Text>
                     <Text style={styles.homeSignatureSub}>
-                      {podSignatureUri ? 'Tap to view or re-draw signature' : 'Customer or receiver signs on screen with finger'}
+                      {effectiveTaskSignature ? 'Tap to view or re-draw signature' : 'Customer or receiver signs on screen with finger'}
                     </Text>
                   </View>
                 </View>
-                {podSignatureUri ? (
+                {effectiveTaskSignature ? (
                   <View style={styles.homeSignatureThumbWrap}>
-                    <SignatureImage signature={podSignatureUri} style={styles.homeSignatureThumb} />
+                    <SignatureImage signature={effectiveTaskSignature} style={styles.homeSignatureThumb} />
                   </View>
                 ) : (
                   <View style={styles.homeSignatureActionTag}>
@@ -925,7 +1058,7 @@ export default function DriverConsoleScreen() {
             <Text style={styles.emptySub}>
               You have completed all active stops for your assigned orders.
             </Text>
-            <TouchableOpacity style={styles.iosPrimaryButton} onPress={fetchJobs}>
+            <TouchableOpacity style={styles.iosPrimaryButton} onPress={() => { void fetchJobs(true); }}>
               <Text style={styles.iosPrimaryButtonText}>Check for New Dispatches</Text>
             </TouchableOpacity>
           </View>
@@ -1000,7 +1133,11 @@ export default function DriverConsoleScreen() {
                     windowSize={5}
                     ItemSeparatorComponent={() => <View style={styles.cellDivider} />}
                     renderItem={({ item }) => (
-                      <ManifestOrderRow item={item} onOpenWaybill={handleOpenWaybillCallback} />
+                      <ManifestOrderRow
+                        item={item}
+                        onOpenWaybill={handleOpenWaybillCallback}
+                        onOpenProofs={handleOpenOrderProofs}
+                      />
                     )}
                   />
                 )}
@@ -1252,25 +1389,155 @@ export default function DriverConsoleScreen() {
         />
       </Modal>
 
-      {/* ── OFFICIAL WAYBILL / CONSIGNMENT NOTE MODAL ── */}
       <WaybillModal
         visible={waybillModalVisible}
         onClose={() => setWaybillModalVisible(false)}
         order={selectedWaybillOrder}
         driver={driver}
+        onSignatureSaved={handleWaybillSignatureSaved}
       />
 
-      {/* ── HANDWRITTEN POD SIGNATURE OVERLAY (From Main Screen Active Task Card) ── */}
       {!proofModalVisible && (
         <SignaturePadModal
           visible={podSignatureModalVisible}
           onClose={() => setPodSignatureModalVisible(false)}
-          onSave={(sigDataUrl) => setPodSignatureUri(sigDataUrl)}
-          title={activeTaskToComplete?.isDropoff ? 'Receiver Signature · توقيع المستلم' : 'Handover Signature · توقيع التسليم'}
+          onSave={handleSaveHomeHandoverSignature}
+          title={currentTask?.isDropoff ? 'Receiver Signature · توقيع المستلم' : 'Handover Signature · توقيع التسليم'}
           subtitle="Customer / Receiver signature acknowledging goods received"
-          signerName={receiverOrContactName || undefined}
+          signerName={receiverOrContactName || currentTask?.contactName || undefined}
         />
       )}
+
+      <Modal
+        visible={Boolean(orderProofsTarget)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setOrderProofsTarget(null)}
+      >
+        <TouchableWithoutFeedback onPress={() => setOrderProofsTarget(null)}>
+          <View style={styles.modalBackdrop}>
+            <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
+              <View style={[styles.sheetContainer, { maxHeight: '88%' }]}>
+                <View style={styles.sheetGrabberBar} />
+                <Text style={styles.sheetTitle}>
+                  Order Proofs #{orderProofsTarget?.trackingNumber || ''}
+                </Text>
+                <Text style={styles.sheetSubtitle}>
+                  Pickup & delivery proof photos and captured signatures
+                </Text>
+
+                {orderProofsTarget &&
+                  (() => {
+                    const proofs = extractMobileOrderProofs(orderProofsTarget.attachmentReferences);
+                    return (
+                      <ScrollView
+                        showsVerticalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 14, paddingBottom: 16 }}
+                      >
+                        <View style={styles.orderProofSectionCard}>
+                          <Text style={styles.orderProofSectionTitle}>PICKUP PROOF</Text>
+                          {proofs.pickupProofs.length > 0 ? (
+                            proofs.pickupProofs.map((proof) => (
+                              <View key={proof.id} style={styles.orderProofItemWrap}>
+                                {proof.photoUrl && (
+                                  <StorageImage
+                                    uri={proof.photoUrl}
+                                    style={styles.orderProofPhoto}
+                                    contentFit="cover"
+                                  />
+                                )}
+                                {proof.locationAddress && (
+                                  <Text style={styles.orderProofMetaText}>{proof.locationAddress}</Text>
+                                )}
+                                {proof.timestamp && (
+                                  <Text style={styles.orderProofMetaText}>
+                                    {new Date(proof.timestamp).toLocaleString()}
+                                  </Text>
+                                )}
+                                {proof.notes && (
+                                  <Text style={styles.orderProofNotesText}>{proof.notes}</Text>
+                                )}
+                              </View>
+                            ))
+                          ) : (
+                            <Text style={styles.orderProofEmptyText}>
+                              No pickup proof photo attached.
+                            </Text>
+                          )}
+                        </View>
+
+                        <View style={styles.orderProofSectionCard}>
+                          <Text style={styles.orderProofSectionTitle}>DELIVERY PROOF (POD)</Text>
+                          {proofs.deliveryProofs.length > 0 ? (
+                            proofs.deliveryProofs.map((proof) => (
+                              <View key={proof.id} style={styles.orderProofItemWrap}>
+                                {proof.photoUrl && (
+                                  <StorageImage
+                                    uri={proof.photoUrl}
+                                    style={styles.orderProofPhoto}
+                                    contentFit="cover"
+                                  />
+                                )}
+                                {proof.receiverName && (
+                                  <Text style={styles.orderProofMetaText}>
+                                    Receiver: {proof.receiverName}
+                                  </Text>
+                                )}
+                                {proof.timestamp && (
+                                  <Text style={styles.orderProofMetaText}>
+                                    {new Date(proof.timestamp).toLocaleString()}
+                                  </Text>
+                                )}
+                                {proof.notes && (
+                                  <Text style={styles.orderProofNotesText}>{proof.notes}</Text>
+                                )}
+                              </View>
+                            ))
+                          ) : (
+                            <Text style={styles.orderProofEmptyText}>
+                              No delivery proof photo attached.
+                            </Text>
+                          )}
+                        </View>
+
+                        {(proofs.driverSignature || proofs.receiverSignature) && (
+                          <View style={styles.orderProofSectionCard}>
+                            <Text style={styles.orderProofSectionTitle}>SIGNATURES</Text>
+                            {proofs.driverSignature && (
+                              <View style={styles.orderProofSignatureBox}>
+                                <Text style={styles.orderProofMetaText}>Driver Signature</Text>
+                                <SignatureImage
+                                  signature={proofs.driverSignature}
+                                  style={styles.orderProofSignatureImg}
+                                />
+                              </View>
+                            )}
+                            {proofs.receiverSignature && (
+                              <View style={styles.orderProofSignatureBox}>
+                                <Text style={styles.orderProofMetaText}>Receiver Signature</Text>
+                                <SignatureImage
+                                  signature={proofs.receiverSignature}
+                                  style={styles.orderProofSignatureImg}
+                                />
+                              </View>
+                            )}
+                          </View>
+                        )}
+                      </ScrollView>
+                    );
+                  })()}
+
+                <TouchableOpacity
+                  style={styles.cancelButton}
+                  onPress={() => setOrderProofsTarget(null)}
+                >
+                  <Text style={styles.cancelButtonText}>Close</Text>
+                </TouchableOpacity>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     </View>
   );
 }
@@ -1378,8 +1645,27 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: Fonts.semibold,
   },
+  headerActionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   refreshBtn: {
     padding: 6,
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 69, 58, 0.14)',
+  },
+  logoutBtnText: {
+    fontSize: 12,
+    fontFamily: Fonts.semibold,
+    color: '#FF453A',
   },
   centerLoading: {
     paddingVertical: 80,
@@ -1925,6 +2211,23 @@ const styles = StyleSheet.create({
     color: MinimalTheme.textSecondary,
     marginTop: 1,
   },
+  manifestProofMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: 'rgba(48, 209, 88, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(48, 209, 88, 0.35)',
+    marginRight: 6,
+  },
+  manifestProofMiniText: {
+    fontSize: 11,
+    fontFamily: Fonts.bold,
+    color: '#30D158',
+  },
   manifestWaybillMiniBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2077,5 +2380,53 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: Fonts.bold,
     color: '#FFFFFF',
+  },
+  orderProofSectionCard: {
+    backgroundColor: MinimalTheme.surface,
+    borderRadius: MinimalTheme.radiusCard,
+    borderWidth: 1,
+    borderColor: MinimalTheme.cardBorder,
+    padding: 12,
+    gap: 8,
+  },
+  orderProofSectionTitle: {
+    fontSize: 11,
+    fontFamily: Fonts.bold,
+    color: MinimalTheme.textSecondary,
+    letterSpacing: 0.4,
+  },
+  orderProofItemWrap: {
+    gap: 4,
+  },
+  orderProofPhoto: {
+    width: '100%',
+    height: 180,
+    borderRadius: 10,
+    backgroundColor: MinimalTheme.background,
+  },
+  orderProofMetaText: {
+    fontSize: 12,
+    fontFamily: Fonts.medium,
+    color: MinimalTheme.textSecondary,
+  },
+  orderProofNotesText: {
+    fontSize: 12,
+    fontFamily: Fonts.regular,
+    color: MinimalTheme.text,
+  },
+  orderProofEmptyText: {
+    fontSize: 12,
+    fontFamily: Fonts.regular,
+    color: MinimalTheme.textMuted,
+  },
+  orderProofSignatureBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    padding: 8,
+    gap: 4,
+  },
+  orderProofSignatureImg: {
+    width: '100%',
+    height: 54,
   },
 });

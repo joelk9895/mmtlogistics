@@ -127,6 +127,45 @@ export const SAMPLE_WAYBILL_DATA: WaybillData = {
   isDelivered: true,
 };
 
+function extractSignaturesFromAttachments(rawAttachments: unknown): {
+  receiverSignature?: string;
+  driverSignature?: string;
+} {
+  if (!rawAttachments || typeof rawAttachments !== 'string') {
+    return {};
+  }
+
+  try {
+    const parsed = JSON.parse(rawAttachments);
+    const entries = Array.isArray(parsed) ? [...parsed].reverse() : [parsed];
+    let receiverSignature: string | undefined;
+    let driverSignature: string | undefined;
+
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const record = entry as Record<string, unknown>;
+      if (!receiverSignature) {
+        const candidate = record.signatureUri ?? record.signatureUrl ?? record.signature;
+        if (typeof candidate === 'string' && candidate.trim()) {
+          receiverSignature = candidate;
+        }
+      }
+      if (!driverSignature) {
+        const candidate = record.driverSignatureUri ?? record.driverSignature;
+        if (typeof candidate === 'string' && candidate.trim()) {
+          driverSignature = candidate;
+        }
+      }
+    }
+
+    return { receiverSignature, driverSignature };
+  } catch {
+    return {};
+  }
+}
+
 export function formatWaybillDataFromOrder(order?: OrderLike | null): WaybillData {
   if (!order) return SAMPLE_WAYBILL_DATA;
 
@@ -154,29 +193,15 @@ export function formatWaybillDataFromOrder(order?: OrderLike | null): WaybillDat
   const outDate = deliveryTime ? `${String(deliveryTime.getDate()).padStart(2, '0')}/${String(deliveryTime.getMonth() + 1).padStart(2, '0')}/${deliveryTime.getFullYear()}` : '';
   const outTime = deliveryTime ? deliveryTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }) : '';
 
-  let receiverSignature: string | undefined = undefined;
-  let driverSignature: string | undefined = undefined;
+  const attachmentSignatures = extractSignaturesFromAttachments(order.attachmentReferences);
+  let receiverSignature = attachmentSignatures.receiverSignature;
+  let driverSignature = attachmentSignatures.driverSignature;
 
-  if (order.attachmentReferences && typeof order.attachmentReferences === 'string') {
-    try {
-      const parsed = JSON.parse(order.attachmentReferences);
-      if (parsed.signatureUri || parsed.signatureUrl || parsed.signature) {
-        receiverSignature = parsed.signatureUri || parsed.signatureUrl || parsed.signature;
-      }
-      if (parsed.driverSignatureUri || parsed.driverSignature) {
-        driverSignature = parsed.driverSignatureUri || parsed.driverSignature;
-      }
-    } catch {
-      // Not JSON
-    }
+  if (!receiverSignature && typeof order.receiverSignature === 'string') {
+    receiverSignature = order.receiverSignature;
   }
-
-  // Also allow direct properties if set on order object
-  if (!receiverSignature && typeof (order as any).receiverSignature === 'string') {
-    receiverSignature = (order as any).receiverSignature;
-  }
-  if (!driverSignature && typeof (order as any).driverSignature === 'string') {
-    driverSignature = (order as any).driverSignature;
+  if (!driverSignature && typeof order.driverSignature === 'string') {
+    driverSignature = order.driverSignature;
   }
 
   return {

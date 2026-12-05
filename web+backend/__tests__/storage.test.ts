@@ -342,5 +342,25 @@ describe('Upload, Presign, and Storage API Routes', () => {
 
     const writtenPath = path.join(storageLib.getLocalUploadsRoot(), uploadJson.key);
     await rm(writtenPath, { force: true });
+
+    const oversizedHeaderRes = await uploadRoute.POST(
+      new Request('http://localhost:3000/api/upload', {
+        method: 'POST',
+        headers: {
+          'content-length': String(storageLib.MAX_PROXY_UPLOAD_BYTES + 512 * 1024),
+        },
+        body: 'ignored',
+      })
+    );
+    assert.equal(oversizedHeaderRes.status, 413);
+
+    const malformedMultipartRes = await uploadRoute.POST(
+      new Request('http://localhost:3000/api/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data; boundary=broken' },
+        body: '--broken\r\nContent-Disposition: form-data; name="file"; filename="a.jpg"\r\n\r\npartial',
+      })
+    );
+    assert.equal(malformedMultipartRes.status, 400);
   });
 });

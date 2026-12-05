@@ -1,12 +1,14 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { compressImageForFolder } from '@/utils/image-compression';
+import type { DriverChecklistItem, DriverChecklistSummary } from '@/utils/driver-documents';
 
 const DEFAULT_HOST = 'https://mmtlogistics.amplify.app';
 
 const TOKEN_KEY = 'driver_auth_token';
 const SERVER_URL_KEY = 'driver_server_url';
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 60000;
 const MAX_CACHED_RESPONSES = 50;
 const STORAGE_URL_CACHE_TTL_MS = 45 * 60 * 1000;
 
@@ -63,26 +65,55 @@ export interface DriverProfileResponse {
 
 export interface DriverDocumentsResponse {
   driverDocuments?: DriverDocumentItem[];
+  checklist?: DriverChecklistItem[];
+  summary?: DriverChecklistSummary | null;
   identityOverview?: {
     iqamaNumber?: string | null;
     iqamaExpiryDate?: string | null;
     nationalIdNumber?: string | null;
+    borderNumber?: string | null;
+    passportNumber?: string | null;
+    passportExpiryDate?: string | null;
+    visaType?: string | null;
+    visaExpiryDate?: string | null;
+    contractNumber?: string | null;
+    contractEndDate?: string | null;
     licenseNumber?: string | null;
     licenseType?: string | null;
     licenseExpiryDate?: string | null;
+    hazmatCertified?: boolean;
+    defensiveDrivingCert?: boolean;
+    waselRegistrationNumber?: string | null;
     tgaCardNumber?: string | null;
     tgaCardExpiry?: string | null;
     medicalCertExpiry?: string | null;
     medicalCertificateUrl?: string | null;
     medicalFitness?: string | null;
+    drugTestDate?: string | null;
+    drugTestResult?: string | null;
+    backgroundCheckStatus?: string | null;
+    saudiPoliceCheck?: string | null;
+    homeCountryClearance?: string | null;
+    documentUrls?: Record<string, string>;
   } | null;
   vehicle?: {
     id: string;
+    fleetNumber?: string | null;
     licensePlate: string;
     make: string;
     model: string;
     year?: number;
+    istimaraNumber?: string | null;
     istimaraExpiry?: string | null;
+    insuranceProvider?: string | null;
+    insurancePolicyNo?: string | null;
+    insuranceExpiryDate?: string | null;
+    tgaOperationCardNumber?: string | null;
+    tgaOperationCardExpiry?: string | null;
+    lastMvpiDate?: string | null;
+    nextMvpiDate?: string | null;
+    mvpiResult?: string | null;
+    waselConnected?: boolean;
     vehicleDocuments?: DriverDocumentItem[];
   } | null;
 }
@@ -289,12 +320,15 @@ class ApiService {
   }
 
   private async executeRequest<T>(url: string, options: RequestInit, cacheKey?: string): Promise<T> {
-    const cachedEntry = cacheKey ? this.cachedGetResponses.get(cacheKey) : undefined;
+    const incomingHeaders = (options.headers as Record<string, string>) || {};
+    const skipLocalCache =
+      incomingHeaders['Cache-Control'] === 'no-cache' || incomingHeaders['cache-control'] === 'no-cache';
+    const cachedEntry = cacheKey && !skipLocalCache ? this.cachedGetResponses.get(cacheKey) : undefined;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       ...(cachedEntry ? { 'If-None-Match': cachedEntry.etag } : {}),
-      ...((options.headers as Record<string, string>) || {}),
+      ...incomingHeaders,
     };
 
     if (this.token) {
@@ -393,9 +427,12 @@ class ApiService {
     });
   }
 
-  async getJobs(status?: string): Promise<DriverJobsResponse> {
+  async getJobs(status?: string, bypassCache = false): Promise<DriverJobsResponse> {
     const query = status ? `?status=${encodeURIComponent(status)}` : '';
-    return this.request<DriverJobsResponse>(`/api/driver/jobs${query}`);
+    return this.request<DriverJobsResponse>(
+      `/api/driver/jobs${query}`,
+      bypassCache ? { headers: { 'Cache-Control': 'no-cache' } } : {}
+    );
   }
 
   async updateJobStatus(
@@ -415,6 +452,8 @@ class ApiService {
       driverLatitude?: number;
       driverLongitude?: number;
       pickupDistanceMeters?: number;
+      driverSignature?: string;
+      receiverSignature?: string;
     }
   ) {
     return this.request(`/api/driver/jobs/${orderId}`, {
@@ -538,14 +577,15 @@ class ApiService {
       formData.append('file', blob, name);
     } else {
       formData.append('file', {
-        uri: Platform.OS === 'ios' ? prepared.uri.replace('file://', '') : prepared.uri,
+        uri: prepared.uri,
         name,
         type,
       } as unknown as Blob);
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+    const uploadTimeoutMs = Math.max(this.timeoutMs, UPLOAD_REQUEST_TIMEOUT_MS);
+    const timeoutId = setTimeout(() => controller.abort(), uploadTimeoutMs);
 
     try {
       const url = `${this.baseUrl}/api/upload`;
@@ -558,7 +598,7 @@ class ApiService {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to upload proof image');
+        throw new Error(err.error || err.message || `Failed to upload file (HTTP ${res.status})`);
       }
 
       const uploaded = (await res.json()) as {
@@ -607,8 +647,11 @@ class ApiService {
     });
   }
 
-  async getDocuments(): Promise<DriverDocumentsResponse> {
-    return this.request<DriverDocumentsResponse>('/api/driver/documents');
+  async getDocuments(bypassCache = false): Promise<DriverDocumentsResponse> {
+    return this.request<DriverDocumentsResponse>(
+      '/api/driver/documents',
+      bypassCache ? { headers: { 'Cache-Control': 'no-cache' } } : {}
+    );
   }
 
   async uploadDocument(payload: {
@@ -620,6 +663,7 @@ class ApiService {
     expiryDate?: string;
     notes?: string;
     forVehicle?: boolean;
+    replaceExistingType?: boolean;
   }) {
     return this.request('/api/driver/documents', {
       method: 'POST',

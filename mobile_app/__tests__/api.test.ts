@@ -323,4 +323,103 @@ describe('services/api: ApiService', () => {
     const legacyResolved = await api.resolveStorageUrl('/uploads/legacy.jpg');
     assert.ok(legacyResolved.endsWith('/uploads/legacy.jpg'));
   });
+
+  it('bypasses cached document ETag and sends Cache-Control no-cache when refresh bypasses cache', async () => {
+    await api.setToken('drv-tok');
+    api.clearResponseCache();
+
+    const capturedHeaders: Array<Record<string, string>> = [];
+    let requestCount = 0;
+
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      requestCount += 1;
+      const headers = (init?.headers || {}) as Record<string, string>;
+      capturedHeaders.push(headers);
+
+      if (requestCount === 1) {
+        return new Response(
+          JSON.stringify({ driver: { id: 'd1' }, vehicle: null, vehicleDocuments: [] }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', ETag: 'W/"docs-v1"' },
+          }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          driver: { id: 'd1' },
+          vehicle: { id: 'v1', plateNumber: 'ABC-123' },
+          vehicleDocuments: [{ id: 'doc-1', title: 'Istimara', type: 'ISTIMARA', fileUrl: '/api/storage?key=v1' }],
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: 'W/"docs-v2"' },
+        }
+      );
+    }) as typeof fetch;
+
+    const firstResponse = await api.getDocuments();
+    const refreshedResponse = await api.getDocuments(true);
+
+    assert.equal(firstResponse.vehicleDocuments.length, 0);
+    assert.equal(refreshedResponse.vehicleDocuments.length, 1);
+    assert.equal(capturedHeaders[1]['Cache-Control'], 'no-cache');
+    assert.equal(capturedHeaders[1]['If-None-Match'], undefined);
+  });
+
+  it('preserves file:// URI on iOS FormData fallback and supports cache-bypassed getJobs', async () => {
+    await api.setToken('drv-tok');
+    api.clearResponseCache();
+
+    let capturedFileUri = '';
+    let capturedJobsCacheControl: string | undefined;
+    const originalAppend = FormData.prototype.append;
+
+    FormData.prototype.append = function (key: string, value: unknown, fileName?: string) {
+      if (key === 'file' && value && typeof value === 'object' && 'uri' in value) {
+        capturedFileUri = String((value as { uri: unknown }).uri);
+      }
+      return fileName === undefined
+        ? originalAppend.call(this, key, String(value))
+        : originalAppend.call(this, key, value as Blob, fileName);
+    };
+
+    try {
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const requestUrl = typeof input === 'string' ? input : input.toString();
+        if (requestUrl.includes('/api/upload/presign')) {
+          return new Response(JSON.stringify({ mode: 'local' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (requestUrl.includes('/api/upload')) {
+          return new Response(JSON.stringify({ url: '/api/storage?key=doc.pdf' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (requestUrl.includes('/api/driver/jobs')) {
+          const headers = (init?.headers || {}) as Record<string, string>;
+          capturedJobsCacheControl = headers['Cache-Control'];
+          return new Response(JSON.stringify({ orders: [{ id: 'ord-live' }] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      }) as typeof fetch;
+
+      const uploaded = await api.uploadFile('file:///var/mobile/doc.pdf', 'doc.pdf', 'application/pdf', 'drivers/documents');
+      assert.equal(uploaded.url, '/api/storage?key=doc.pdf');
+      assert.equal(capturedFileUri, 'file:///var/mobile/doc.pdf');
+
+      const jobsResponse = await api.getJobs(undefined, true);
+      assert.equal(jobsResponse.orders.length, 1);
+      assert.equal(capturedJobsCacheControl, 'no-cache');
+    } finally {
+      FormData.prototype.append = originalAppend;
+    }
+  });
 });

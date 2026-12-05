@@ -2,9 +2,14 @@
 
 import { useRef, useState } from 'react';
 import Image from 'next/image';
-import { ExternalLink, FileText, Loader2, Upload, X } from 'lucide-react';
+import { Eye, FileText, Loader2, Upload, X } from 'lucide-react';
 import { compressImageFileForUpload } from '@/lib/client-image-compression';
 import type { StorageFolder } from '@/lib/storage';
+import {
+  DocumentViewerModal,
+  extractDocumentDisplayName,
+  isPdfDocumentUrl,
+} from '@/components/ui/DocumentViewerModal';
 
 interface UploadTargetResponse {
   success?: boolean;
@@ -15,12 +20,19 @@ interface UploadTargetResponse {
   url?: string;
 }
 
+const MAX_DIRECT_UPLOAD_BYTES = 15 * 1024 * 1024;
+const MAX_PROXY_FALLBACK_BYTES = 4.5 * 1024 * 1024;
+
 export async function uploadFileViaHybridStorage(
   file: File,
   folder: StorageFolder
 ): Promise<{ url: string; wasCompressed: boolean }> {
   const preparedFile = await compressImageFileForUpload(file, folder);
   const wasCompressed = preparedFile.size < file.size;
+
+  if (preparedFile.size > MAX_DIRECT_UPLOAD_BYTES) {
+    throw new Error('File exceeds the 15 MB upload limit');
+  }
 
   const presignResponse = await fetch('/api/upload/presign', {
     method: 'POST',
@@ -32,6 +44,8 @@ export async function uploadFileViaHybridStorage(
       folder,
     }),
   });
+
+  let directUploadErrorMessage: string | null = null;
 
   if (presignResponse.ok) {
     const presignData = (await presignResponse.json()) as UploadTargetResponse;
@@ -45,9 +59,25 @@ export async function uploadFileViaHybridStorage(
         if (directResponse.ok) {
           return { url: presignData.url, wasCompressed };
         }
-      } catch {
+        directUploadErrorMessage = `Direct S3 upload failed (${directResponse.status})`;
+      } catch (error) {
+        directUploadErrorMessage =
+          error instanceof Error ? `Direct S3 upload failed: ${error.message}` : 'Direct S3 upload failed';
       }
     }
+  } else {
+    const presignError = (await presignResponse.json().catch(() => ({}))) as { error?: string };
+    if (presignError.error) {
+      throw new Error(presignError.error);
+    }
+  }
+
+  if (preparedFile.size > MAX_PROXY_FALLBACK_BYTES) {
+    throw new Error(
+      directUploadErrorMessage
+        ? `${directUploadErrorMessage}. Files over 4.5 MB require direct S3 upload.`
+        : 'File exceeds the 4.5 MB server upload limit when direct S3 upload is unavailable'
+    );
   }
 
   const formData = new FormData();
@@ -77,8 +107,7 @@ export async function uploadFileViaHybridStorage(
 }
 
 export function isPdfStorageReference(url: string): boolean {
-  const normalized = url.trim().toLowerCase();
-  return normalized.includes('.pdf');
+  return isPdfDocumentUrl(url);
 }
 
 interface FileUploadFieldProps {
@@ -88,7 +117,6 @@ interface FileUploadFieldProps {
   accept?: string;
   placeholder?: string;
   buttonLabel?: string;
-  allowManualUrl?: boolean;
   compact?: boolean;
 }
 
@@ -97,14 +125,14 @@ export function FileUploadField({
   onChange,
   folder,
   accept = 'image/*,application/pdf',
-  placeholder = 'Upload a file or paste URL',
+  placeholder = 'Choose a file to upload',
   buttonLabel = 'Upload',
-  allowManualUrl = true,
   compact = false,
 }: FileUploadFieldProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [isViewerOpen, setIsViewerOpen] = useState(false);
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = event.target.files?.[0];
@@ -127,6 +155,7 @@ export function FileUploadField({
     }
   };
 
+  const displayName = value ? extractDocumentDisplayName(value) : placeholder.replace(/\s*or paste URL/i, '');
   const showImagePreview = Boolean(value) && !isPdfStorageReference(value);
 
   return (
@@ -139,19 +168,28 @@ export function FileUploadField({
         className="hidden"
       />
       <div className="flex items-center gap-2">
-        {allowManualUrl ? (
-          <input
-            type="text"
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            placeholder={placeholder}
-            className="w-full px-3 py-2 bg-[var(--background)] border border-[var(--border)] rounded-md text-sm text-[var(--foreground)] placeholder:text-[var(--muted)]/50 focus:outline-none focus:border-[var(--foreground)]"
-          />
-        ) : (
-          <div className="flex-1 px-3 py-2 bg-[var(--background)] border border-[var(--border)] rounded-md text-xs text-[var(--muted)] truncate">
-            {value || placeholder}
-          </div>
+        <button
+          type="button"
+          disabled={isUploading}
+          onClick={() => (value ? setIsViewerOpen(true) : inputRef.current?.click())}
+          className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 bg-[var(--background)] border border-[var(--border)] rounded-md text-xs text-left hover:border-[var(--foreground)]/40 transition-colors cursor-pointer"
+        >
+          <span className={`truncate ${value ? 'text-[var(--foreground)] font-medium' : 'text-[var(--muted)]'}`}>
+            {displayName}
+          </span>
+        </button>
+
+        {value && (
+          <button
+            type="button"
+            onClick={() => setIsViewerOpen(true)}
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--background)] transition-colors cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>View</span>
+          </button>
         )}
+
         <button
           type="button"
           disabled={isUploading}
@@ -163,8 +201,9 @@ export function FileUploadField({
           ) : (
             <Upload className="w-3.5 h-3.5" />
           )}
-          <span>{isUploading ? 'Uploading' : buttonLabel}</span>
+          <span>{isUploading ? 'Uploading' : value ? 'Replace' : buttonLabel}</span>
         </button>
+
         {value && (
           <button
             type="button"
@@ -183,7 +222,7 @@ export function FileUploadField({
             {showImagePreview ? (
               <Image
                 src={value}
-                alt="Uploaded preview"
+                alt={displayName}
                 width={36}
                 height={36}
                 unoptimized
@@ -195,22 +234,28 @@ export function FileUploadField({
               </div>
             )}
             <span className="text-xs text-[var(--muted)] truncate">
-              {isPdfStorageReference(value) ? 'PDF document attached' : 'File attached'}
+              {displayName}
             </span>
           </div>
-          <a
-            href={value}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="shrink-0 inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+          <button
+            type="button"
+            onClick={() => setIsViewerOpen(true)}
+            className="shrink-0 inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
           >
-            <span>Open</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+            <Eye className="w-3.5 h-3.5" />
+            <span>Preview</span>
+          </button>
         </div>
       )}
 
       {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
+
+      <DocumentViewerModal
+        isOpen={isViewerOpen}
+        fileUrl={value}
+        title={displayName}
+        onClose={() => setIsViewerOpen(false)}
+      />
     </div>
   );
 }

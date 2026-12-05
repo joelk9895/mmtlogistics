@@ -233,6 +233,15 @@ describe('formatWaybillDataFromOrder', () => {
     });
     assert.equal(fromDirect.receiverSignature, 'data:image/png;base64,RCV_DIRECT');
     assert.equal(fromDirect.driverSignature, 'data:image/png;base64,DRV_DIRECT');
+
+    const fromArrayAttachments = formatWaybillDataFromOrder({
+      attachmentReferences: JSON.stringify([
+        { driverSignatureUri: 'data:image/png;base64,ARRAY_DRV' },
+        { signatureUri: 'data:image/png;base64,ARRAY_RCV' },
+      ]),
+    });
+    assert.equal(fromArrayAttachments.driverSignature, 'data:image/png;base64,ARRAY_DRV');
+    assert.equal(fromArrayAttachments.receiverSignature, 'data:image/png;base64,ARRAY_RCV');
   });
 });
 

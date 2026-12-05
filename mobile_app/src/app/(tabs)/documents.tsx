@@ -22,6 +22,20 @@ import { api } from '@/services/api';
 import { StorageImage } from '@/components/StorageImage';
 import { AppleSymbol } from '@/components/glass/AppleSymbol';
 import { Fonts, MinimalTheme } from '@/constants/theme';
+import {
+  DRIVER_DOC_TYPE_OPTIONS,
+  VEHICLE_DOC_TYPE_OPTIONS,
+  findMatchingVehicleDocumentUrl,
+  formatDriverDocTypeLabel,
+  formatVehicleDocTypeLabel,
+  getDriverUploadFolder,
+  groupDriverChecklistItems,
+  isPdfDocumentUri,
+  parseOptionalDocumentExpiryIso,
+  type DriverChecklistItem,
+  type DriverChecklistSummary,
+} from '@/utils/driver-documents';
+import { inferUploadMimeType } from '@/utils/image-compression';
 
 interface DocumentRecord {
   id: string;
@@ -52,11 +66,22 @@ interface IdentityOverview {
 
 interface VehicleInfo {
   id: string;
+  fleetNumber?: string | null;
   licensePlate: string;
   make: string;
   model: string;
   year?: number;
+  istimaraNumber?: string | null;
   istimaraExpiry?: string | null;
+  insuranceProvider?: string | null;
+  insurancePolicyNo?: string | null;
+  insuranceExpiryDate?: string | null;
+  tgaOperationCardNumber?: string | null;
+  tgaOperationCardExpiry?: string | null;
+  lastMvpiDate?: string | null;
+  nextMvpiDate?: string | null;
+  mvpiResult?: string | null;
+  waselConnected?: boolean;
   vehicleDocuments?: DocumentRecord[];
 }
 
@@ -66,6 +91,8 @@ export default function DocumentsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [driverDocs, setDriverDocs] = useState<DocumentRecord[]>([]);
+  const [checklist, setChecklist] = useState<DriverChecklistItem[]>([]);
+  const [checklistSummary, setChecklistSummary] = useState<DriverChecklistSummary | null>(null);
   const [identity, setIdentity] = useState<IdentityOverview | null>(null);
   const [vehicle, setVehicle] = useState<VehicleInfo | null>(null);
 
@@ -83,10 +110,12 @@ export default function DocumentsScreen() {
   const [fileMimeType, setFileMimeType] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
-  const fetchDocuments = useCallback(async () => {
+  const fetchDocuments = useCallback(async (bypassCache = false) => {
     try {
-      const res = await api.getDocuments();
+      const res = await api.getDocuments(bypassCache);
       setDriverDocs(res?.driverDocuments || []);
+      setChecklist(res?.checklist || []);
+      setChecklistSummary(res?.summary || null);
       setIdentity(res?.identityOverview || null);
       setVehicle(res?.vehicle || null);
     } catch (err: any) {
@@ -103,7 +132,7 @@ export default function DocumentsScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchDocuments();
+    fetchDocuments(true);
   };
 
   const getExpiryStatus = (dateStr?: string | null) => {
@@ -150,11 +179,13 @@ export default function DocumentsScreen() {
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
+        const resolvedName = asset.fileName || `document-${Date.now()}.jpg`;
+        const resolvedMime = inferUploadMimeType(resolvedName, asset.mimeType || 'image/jpeg');
         setFileUrl(asset.uri);
-        setFileName(asset.fileName || `document-${Date.now()}.jpg`);
-        setFileMimeType(asset.mimeType || 'image/jpeg');
+        setFileName(resolvedName);
+        setFileMimeType(resolvedMime);
       }
-    } catch (error) {
+    } catch {
       Alert.alert('Error', 'Failed to pick image.');
     }
   };
@@ -168,14 +199,15 @@ export default function DocumentsScreen() {
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
+        const resolvedMime = inferUploadMimeType(asset.name, asset.mimeType);
         setFileUrl(asset.uri);
         setFileName(asset.name);
-        setFileMimeType(asset.mimeType || 'application/pdf');
+        setFileMimeType(resolvedMime);
         if (!title) {
           setTitle(asset.name.replace(/\.[^/.]+$/, ''));
         }
       }
-    } catch (error) {
+    } catch {
       Alert.alert('Error', 'Failed to select document.');
     }
   };
@@ -183,6 +215,17 @@ export default function DocumentsScreen() {
   const handleUploadSubmit = async () => {
     if (!title.trim()) {
       Alert.alert('Validation Error', 'Please enter a document title.');
+      return;
+    }
+
+    if (docCategory === 'vehicle' && !vehicle) {
+      Alert.alert('No Assigned Vehicle', 'No primary vehicle is assigned to your driver profile.');
+      return;
+    }
+
+    const parsedExpiry = parseOptionalDocumentExpiryIso(expiryDate);
+    if (!parsedExpiry.ok) {
+      Alert.alert('Validation Error', parsedExpiry.error);
       return;
     }
 
@@ -197,7 +240,7 @@ export default function DocumentsScreen() {
       );
 
       if (shouldUploadFile && fileUrl) {
-        const folder = docCategory === 'vehicle' ? 'vehicles/documents' : 'drivers/documents';
+        const folder = getDriverUploadFolder(docCategory, docType);
         const uploadResult = await api.uploadFile(
           fileUrl,
           fileName || undefined,
@@ -212,17 +255,19 @@ export default function DocumentsScreen() {
         title: title.trim(),
         docType,
         referenceNo: referenceNo.trim() || undefined,
-        expiryDate: expiryDate.trim() ? new Date(expiryDate.trim()).toISOString() : undefined,
+        expiryDate: parsedExpiry.isoDate,
         notes: notes.trim() || undefined,
         fileUrl: persistedFileUrl || undefined,
+        replaceExistingType: docCategory === 'driver' && docType !== 'OTHER',
       });
 
       Alert.alert('Success', 'Document successfully uploaded and saved.');
       setModalVisible(false);
       resetModalForm();
-      fetchDocuments();
-    } catch (err: any) {
-      Alert.alert('Upload Failed', err.message || 'Could not save document.');
+      fetchDocuments(true);
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : 'Could not save document.';
+      Alert.alert('Upload Failed', errorMessage);
     } finally {
       setSubmitting(false);
     }
@@ -239,20 +284,49 @@ export default function DocumentsScreen() {
     setFileMimeType(null);
   };
 
-  const openDocumentViewer = async (uri?: string | null) => {
-    if (!uri) return;
-    if (uri.startsWith('http://') || uri.startsWith('https://')) {
-      Linking.openURL(uri);
-    } else if (uri.includes('/api/storage') || uri.startsWith('/uploads/')) {
-      const resolvedUrl = await api.resolveStorageUrl(uri);
-      if (resolvedUrl.toLowerCase().includes('.pdf')) {
-        Linking.openURL(resolvedUrl);
-      } else {
-        setPreviewImage(resolvedUrl);
-      }
-    } else {
-      setPreviewImage(uri);
+  const closeUploadModal = () => {
+    if (submitting) {
+      return;
     }
+    setModalVisible(false);
+    resetModalForm();
+  };
+
+  const openDocumentViewer = async (uri?: string | null) => {
+    if (!uri) {
+      return;
+    }
+    try {
+      if (uri.startsWith('http://') || uri.startsWith('https://')) {
+        await Linking.openURL(uri);
+        return;
+      }
+      if (uri.includes('/api/storage') || uri.startsWith('/uploads/')) {
+        const resolvedUrl = await api.resolveStorageUrl(uri);
+        if (isPdfDocumentUri(resolvedUrl) || isPdfDocumentUri(uri)) {
+          await Linking.openURL(resolvedUrl);
+        } else {
+          setPreviewImage(resolvedUrl);
+        }
+        return;
+      }
+      setPreviewImage(uri);
+    } catch {
+      Alert.alert('Preview Error', 'Could not open this document file.');
+    }
+  };
+
+  const openChecklistUploadSheet = (item: DriverChecklistItem) => {
+    setDocCategory('driver');
+    setDocType(item.docType);
+    setTitle(item.label);
+    setReferenceNo(item.referenceNo || '');
+    setExpiryDate(item.expiryDate ? item.expiryDate.slice(0, 10) : '');
+    setNotes(item.notes || '');
+    setFileUrl(null);
+    setFileName(null);
+    setFileMimeType(null);
+    setModalVisible(true);
   };
 
   return (
@@ -319,6 +393,24 @@ export default function DocumentsScreen() {
         ) : activeTab === 'driver' ? (
           // ─── DRIVER VIEW ──────────────────────────────────────
           <View>
+            {checklistSummary && (
+              <View style={[styles.iosGroupedCard, { marginBottom: 18, padding: 14 }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View>
+                    <Text style={styles.docTitle}>Document Vault</Text>
+                    <Text style={styles.docSub}>
+                      {checklistSummary.uploadedCount} of {checklistSummary.totalCount} profile documents stored
+                    </Text>
+                  </View>
+                  <View style={[styles.statusBadge, { backgroundColor: 'rgba(48, 209, 88, 0.16)' }]}>
+                    <Text style={[styles.statusBadgeText, { color: '#30D158' }]}>
+                      {checklistSummary.uploadedCount}/{checklistSummary.totalCount}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            )}
+
             <Text style={styles.iosSectionHeader}>MANDATORY REGULATORY CREDENTIALS</Text>
             <View style={styles.iosGroupedCard}>
               {/* Iqama */}
@@ -406,7 +498,67 @@ export default function DocumentsScreen() {
               </View>
             </View>
 
-            {/* Driver Uploaded Files */}
+            {groupDriverChecklistItems(checklist).map((group) => (
+              <View key={group.section} style={{ marginTop: 22 }}>
+                <Text style={styles.iosSectionHeader}>{group.section.toUpperCase()}</Text>
+                <View style={styles.iosGroupedCard}>
+                  {group.items.map((item, idx) => {
+                    const exp = getExpiryStatus(item.expiryDate);
+                    return (
+                      <React.Fragment key={item.docType}>
+                        {idx > 0 && <View style={styles.cellDivider} />}
+                        <View style={styles.docRow}>
+                          <View
+                            style={[
+                              styles.iconBox,
+                              {
+                                backgroundColor: item.hasFile
+                                  ? 'rgba(48, 209, 88, 0.15)'
+                                  : 'rgba(255, 159, 10, 0.15)',
+                              },
+                            ]}
+                          >
+                            <AppleSymbol
+                              iosName={item.hasFile ? 'checkmark.seal.fill' : 'doc.badge.plus'}
+                              fallbackName={item.hasFile ? 'checkmark-circle' : 'document-outline'}
+                              size={16}
+                              color={item.hasFile ? '#30D158' : '#FF9F0A'}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.docTitle}>{item.label}</Text>
+                            <Text style={styles.docSub}>
+                              {item.hasFile ? 'Stored' : 'No file uploaded'}
+                              {item.referenceNo ? ` • ${item.referenceNo}` : ''}
+                            </Text>
+                          </View>
+                          <View style={[styles.statusBadge, { backgroundColor: exp.bg }]}>
+                            <Text style={[styles.statusBadgeText, { color: exp.color }]}>
+                              {item.expiryDate ? exp.text : item.hasFile ? 'Stored' : 'Missing'}
+                            </Text>
+                          </View>
+                          {item.fileUrl ? (
+                            <TouchableOpacity
+                              onPress={() => openDocumentViewer(item.fileUrl)}
+                              style={{ padding: 4 }}
+                            >
+                              <AppleSymbol iosName="eye.fill" fallbackName="eye-outline" size={16} color="#0A84FF" />
+                            </TouchableOpacity>
+                          ) : null}
+                          <TouchableOpacity
+                            onPress={() => openChecklistUploadSheet(item)}
+                            style={{ padding: 4 }}
+                          >
+                            <AppleSymbol iosName="arrow.up.circle.fill" fallbackName="cloud-upload-outline" size={16} color="#64D2FF" />
+                          </TouchableOpacity>
+                        </View>
+                      </React.Fragment>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
+
             <Text style={[styles.iosSectionHeader, { marginTop: 24 }]}>UPLOADED PERMITS & PASSES</Text>
             <View style={styles.iosGroupedCard}>
               {driverDocs.length === 0 ? (
@@ -426,7 +578,7 @@ export default function DocumentsScreen() {
                         <View style={{ flex: 1 }}>
                           <Text style={styles.docTitle}>{doc.title}</Text>
                           <Text style={styles.docSub}>
-                            Type: {doc.docType || 'DOCUMENT'} {doc.referenceNo ? `• Ref: ${doc.referenceNo}` : ''}
+                            {formatDriverDocTypeLabel(doc.docType)} {doc.referenceNo ? `• Ref: ${doc.referenceNo}` : ''}
                           </Text>
                         </View>
                         <View style={[styles.statusBadge, { backgroundColor: exp.bg }]}>
@@ -471,36 +623,122 @@ export default function DocumentsScreen() {
                   </View>
                 </View>
 
-                {/* Istimara */}
-                <Text style={[styles.iosSectionHeader, { marginTop: 24 }]}>VEHICLE REGISTRATION</Text>
+                <Text style={[styles.iosSectionHeader, { marginTop: 24 }]}>
+                  VEHICLE REGULATORY CREDENTIALS
+                </Text>
                 <View style={styles.iosGroupedCard}>
-                  <View style={styles.docRow}>
-                    <View style={[styles.iconBox, { backgroundColor: 'rgba(48, 209, 88, 0.15)' }]}>
-                      <AppleSymbol iosName="newspaper.fill" fallbackName="newspaper-outline" size={17} color="#30D158" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.docTitle}>Vehicle Registration (Istimara)</Text>
-                      <Text style={styles.docSub}>Plate: {vehicle.licensePlate}</Text>
-                    </View>
-                    {(() => {
-                      const exp = getExpiryStatus(vehicle.istimaraExpiry);
-                      return (
-                        <View style={[styles.statusBadge, { backgroundColor: exp.bg }]}>
-                          <Text style={[styles.statusBadgeText, { color: exp.color }]}>{exp.text}</Text>
+                  {[
+                    {
+                      key: 'ISTIMARA',
+                      title: 'Vehicle Registration (Istimara)',
+                      subtitle: vehicle.istimaraNumber
+                        ? `No: ${vehicle.istimaraNumber}`
+                        : `Plate: ${vehicle.licensePlate}`,
+                      expiry: vehicle.istimaraExpiry,
+                      fileUrl: findMatchingVehicleDocumentUrl(vehicle.vehicleDocuments, ['ISTIMARA']),
+                      iconColor: '#30D158',
+                      iconBg: 'rgba(48, 209, 88, 0.15)',
+                      iosIcon: 'newspaper.fill' as const,
+                      fallbackIcon: 'newspaper-outline' as const,
+                    },
+                    {
+                      key: 'INSURANCE_POLICY',
+                      title: 'Vehicle Insurance Policy',
+                      subtitle:
+                        vehicle.insuranceProvider || vehicle.insurancePolicyNo
+                          ? `${vehicle.insuranceProvider || 'Insurer'}${vehicle.insurancePolicyNo ? ` • ${vehicle.insurancePolicyNo}` : ''}`
+                          : 'No policy registered',
+                      expiry: vehicle.insuranceExpiryDate,
+                      fileUrl: findMatchingVehicleDocumentUrl(vehicle.vehicleDocuments, [
+                        'INSURANCE_POLICY',
+                        'INSURANCE',
+                      ]),
+                      iconColor: '#0A84FF',
+                      iconBg: 'rgba(10, 132, 255, 0.15)',
+                      iosIcon: 'shield.fill' as const,
+                      fallbackIcon: 'shield-outline' as const,
+                    },
+                    {
+                      key: 'TGA_OPERATION_CARD',
+                      title: 'TGA Vehicle Operation Card',
+                      subtitle: vehicle.tgaOperationCardNumber || 'Naql vehicle card',
+                      expiry: vehicle.tgaOperationCardExpiry,
+                      fileUrl: findMatchingVehicleDocumentUrl(vehicle.vehicleDocuments, [
+                        'TGA_OPERATION_CARD',
+                      ]),
+                      iconColor: '#FF9F0A',
+                      iconBg: 'rgba(255, 159, 10, 0.15)',
+                      iosIcon: 'doc.badge.gearshape.fill' as const,
+                      fallbackIcon: 'card-outline' as const,
+                    },
+                    {
+                      key: 'MVPI_CERTIFICATE',
+                      title: 'MVPI (Fahas) Inspection',
+                      subtitle: vehicle.mvpiResult ? `Result: ${vehicle.mvpiResult}` : 'Periodic inspection',
+                      expiry: vehicle.nextMvpiDate,
+                      fileUrl: findMatchingVehicleDocumentUrl(vehicle.vehicleDocuments, [
+                        'MVPI_CERTIFICATE',
+                        'MVPI_FAHAS',
+                      ]),
+                      iconColor: '#BF5AF2',
+                      iconBg: 'rgba(191, 90, 242, 0.15)',
+                      iosIcon: 'checkmark.shield.fill' as const,
+                      fallbackIcon: 'shield-checkmark-outline' as const,
+                    },
+                  ].map((item, idx) => {
+                    const exp = getExpiryStatus(item.expiry);
+                    return (
+                      <React.Fragment key={item.key}>
+                        {idx > 0 && <View style={styles.cellDivider} />}
+                        <View style={styles.docRow}>
+                          <View style={[styles.iconBox, { backgroundColor: item.iconBg }]}>
+                            <AppleSymbol
+                              iosName={item.iosIcon}
+                              fallbackName={item.fallbackIcon}
+                              size={17}
+                              color={item.iconColor}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.docTitle}>{item.title}</Text>
+                            <Text style={styles.docSub}>{item.subtitle}</Text>
+                          </View>
+                          <View style={[styles.statusBadge, { backgroundColor: exp.bg }]}>
+                            <Text style={[styles.statusBadgeText, { color: exp.color }]}>{exp.text}</Text>
+                          </View>
+                          {item.fileUrl ? (
+                            <TouchableOpacity
+                              onPress={() => openDocumentViewer(item.fileUrl)}
+                              style={{ padding: 4 }}
+                            >
+                              <AppleSymbol iosName="eye.fill" fallbackName="eye-outline" size={16} color="#0A84FF" />
+                            </TouchableOpacity>
+                          ) : (
+                            <TouchableOpacity
+                              onPress={() => {
+                                setDocCategory('vehicle');
+                                setDocType(item.key);
+                                setTitle(item.title);
+                                setModalVisible(true);
+                              }}
+                              style={{ padding: 4 }}
+                            >
+                              <AppleSymbol iosName="arrow.up.circle.fill" fallbackName="cloud-upload-outline" size={16} color="#64D2FF" />
+                            </TouchableOpacity>
+                          )}
                         </View>
-                      );
-                    })()}
-                  </View>
+                      </React.Fragment>
+                    );
+                  })}
                 </View>
 
-                {/* Inspection & Insurance Files */}
                 <Text style={[styles.iosSectionHeader, { marginTop: 24 }]}>
-                  MVPI (FAHAS) & INSURANCE FILES
+                  UPLOADED VEHICLE DOCUMENTS ({vehicle.vehicleDocuments?.length || 0})
                 </Text>
                 <View style={styles.iosGroupedCard}>
                   {(!vehicle.vehicleDocuments || vehicle.vehicleDocuments.length === 0) ? (
                     <View style={{ padding: 20, alignItems: 'center' }}>
-                      <Text style={styles.emptyText}>No inspection or insurance files on record.</Text>
+                      <Text style={styles.emptyText}>No vehicle documents uploaded yet.</Text>
                     </View>
                   ) : (
                     vehicle.vehicleDocuments.map((doc, idx) => {
@@ -515,7 +753,7 @@ export default function DocumentsScreen() {
                             <View style={{ flex: 1 }}>
                               <Text style={styles.docTitle}>{doc.title}</Text>
                               <Text style={styles.docSub}>
-                                {doc.documentType || 'VEHICLE_DOC'} {doc.referenceNo ? `• ${doc.referenceNo}` : ''}
+                                {formatVehicleDocTypeLabel(doc.documentType)} {doc.referenceNo ? `• ${doc.referenceNo}` : ''}
                               </Text>
                             </View>
                             <View style={[styles.statusBadge, { backgroundColor: exp.bg }]}>
@@ -568,8 +806,8 @@ export default function DocumentsScreen() {
       </ScrollView>
 
       {/* ── UPLOAD iOS SHEET MODAL ── */}
-      <Modal visible={modalVisible} transparent animationType="slide">
-        <TouchableWithoutFeedback onPress={() => !submitting && setModalVisible(false)}>
+      <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={closeUploadModal}>
+        <TouchableWithoutFeedback onPress={closeUploadModal}>
           <View style={styles.modalBackdrop}>
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -623,16 +861,16 @@ export default function DocumentsScreen() {
                     <Text style={styles.inputHeading}>DOCUMENT CLASSIFICATION</Text>
                     <View style={styles.typeWrap}>
                       {(docCategory === 'driver'
-                        ? ['IQAMA', 'DRIVING_LICENSE', 'MEDICAL_CERTIFICATE', 'TGA_CARD', 'PASSPORT', 'OTHER']
-                        : ['ISTIMARA', 'INSURANCE', 'MVPI_FAHAS', 'WEIGHT_SLIP', 'MUNICIPALITY_PERMIT', 'OTHER']
-                      ).map((t) => (
+                        ? DRIVER_DOC_TYPE_OPTIONS
+                        : VEHICLE_DOC_TYPE_OPTIONS
+                      ).map((option) => (
                         <TouchableOpacity
-                          key={t}
-                          style={[styles.typeChip, docType === t && styles.typeChipActive]}
-                          onPress={() => setDocType(t)}
+                          key={option.docType}
+                          style={[styles.typeChip, docType === option.docType && styles.typeChipActive]}
+                          onPress={() => setDocType(option.docType)}
                         >
-                          <Text style={[styles.typeChipText, docType === t && styles.typeChipTextActive]}>
-                            {t.replace(/_/g, ' ')}
+                          <Text style={[styles.typeChipText, docType === option.docType && styles.typeChipTextActive]}>
+                            {option.label}
                           </Text>
                         </TouchableOpacity>
                       ))}
@@ -706,7 +944,7 @@ export default function DocumentsScreen() {
 
                     <TouchableOpacity
                       style={styles.cancelBtn}
-                      onPress={() => !submitting && setModalVisible(false)}
+                      onPress={closeUploadModal}
                     >
                       <Text style={styles.cancelBtnText}>Cancel</Text>
                     </TouchableOpacity>
