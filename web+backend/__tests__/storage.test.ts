@@ -363,4 +363,42 @@ describe('Upload, Presign, and Storage API Routes', () => {
     );
     assert.equal(malformedMultipartRes.status, 400);
   });
+
+  it('includes AWS_SESSION_TOKEN in STS presigned URLs and isolates explicit S3 keys from runtime session tokens', async () => {
+    delete process.env.S3_ACCESS_KEY_ID;
+    delete process.env.S3_SECRET_ACCESS_KEY;
+    delete process.env.S3_SESSION_TOKEN;
+    process.env.S3_BUCKET = 'mmt-amplify-bucket';
+    process.env.S3_REGION = 'ap-south-1';
+    process.env.AWS_ACCESS_KEY_ID = 'ASIATEMPKEY123456789';
+    process.env.AWS_SECRET_ACCESS_KEY = 'temp-secret-key';
+    process.env.AWS_SESSION_TOKEN = 'temp-sts-session-token';
+
+    const stsConfig = storageLib.getStorageConfig();
+    assert.equal(stsConfig.accessKeyId, 'ASIATEMPKEY123456789');
+    assert.equal(stsConfig.sessionToken, 'temp-sts-session-token');
+
+    const stsUploadTarget = await storageLib.createPresignedUploadTarget({
+      filename: 'iqama.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+      folder: 'drivers/documents',
+    });
+    assert.equal(stsUploadTarget.mode, 's3');
+    assert.match(stsUploadTarget.uploadUrl, /X-Amz-Security-Token=temp-sts-session-token/);
+
+    const stsReadUrlFirst = await storageLib.createPresignedReadUrl('drivers/documents/2026/12/a.pdf');
+    assert.match(stsReadUrlFirst, /X-Amz-Security-Token=temp-sts-session-token/);
+
+    process.env.S3_ACCESS_KEY_ID = 'AKIAPERMANENTKEY1234';
+    process.env.S3_SECRET_ACCESS_KEY = 'permanent-secret-key';
+
+    const explicitConfig = storageLib.getStorageConfig();
+    assert.equal(explicitConfig.accessKeyId, 'AKIAPERMANENTKEY1234');
+    assert.equal(explicitConfig.sessionToken, null);
+
+    const explicitReadUrl = await storageLib.createPresignedReadUrl('drivers/documents/2026/12/a.pdf');
+    assert.doesNotMatch(explicitReadUrl, /X-Amz-Security-Token=/);
+    assert.match(explicitReadUrl, /AKIAPERMANENTKEY1234/);
+  });
 });

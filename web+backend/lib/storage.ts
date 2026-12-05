@@ -136,6 +136,7 @@ export interface StorageConfig {
   region: string;
   accessKeyId: string | null;
   secretAccessKey: string | null;
+  sessionToken: string | null;
   endpoint: string | null;
   forcePathStyle: boolean;
   keyPrefix: string | null;
@@ -150,6 +151,7 @@ export interface StorageClientAdapter {
 interface CachedPresignedUrlEntry {
   url: string;
   expiresAt: number;
+  credentialSignature: string;
 }
 
 const presignedReadUrlCache = new Map<string, CachedPresignedUrlEntry>();
@@ -163,12 +165,18 @@ export function getStorageConfig(): StorageConfig {
     process.env.BUCKET_REGION?.trim() ||
     process.env.AWS_REGION?.trim() ||
     'us-east-1';
-  const accessKeyId =
-    process.env.S3_ACCESS_KEY_ID?.trim() || process.env.AWS_ACCESS_KEY_ID?.trim() || null;
-  const secretAccessKey =
-    process.env.S3_SECRET_ACCESS_KEY?.trim() ||
-    process.env.AWS_SECRET_ACCESS_KEY?.trim() ||
-    null;
+  const explicitAccessKeyId = process.env.S3_ACCESS_KEY_ID?.trim() || null;
+  const explicitSecretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim() || null;
+  const hasExplicitS3Pair = Boolean(explicitAccessKeyId && explicitSecretAccessKey);
+  const accessKeyId = hasExplicitS3Pair
+    ? explicitAccessKeyId
+    : process.env.AWS_ACCESS_KEY_ID?.trim() || null;
+  const secretAccessKey = hasExplicitS3Pair
+    ? explicitSecretAccessKey
+    : process.env.AWS_SECRET_ACCESS_KEY?.trim() || null;
+  const sessionToken = hasExplicitS3Pair
+    ? process.env.S3_SESSION_TOKEN?.trim() || null
+    : process.env.AWS_SESSION_TOKEN?.trim() || null;
   const endpoint = process.env.S3_ENDPOINT?.trim() || null;
   const forcePathStyle = process.env.S3_FORCE_PATH_STYLE?.trim().toLowerCase() === 'true';
   const rawPrefix = process.env.S3_KEY_PREFIX?.trim().replace(/^\/+|\/+$/g, '') || null;
@@ -178,6 +186,7 @@ export function getStorageConfig(): StorageConfig {
     region,
     accessKeyId,
     secretAccessKey,
+    sessionToken,
     endpoint,
     forcePathStyle,
     keyPrefix: rawPrefix,
@@ -338,12 +347,18 @@ export function isLocalUploadsPath(value?: string | null): string | null {
   return isSafeStorageKey(relativeKey) ? relativeKey : null;
 }
 
+function getCredentialSignature(config: StorageConfig): string {
+  return JSON.stringify([config.accessKeyId, config.sessionToken]);
+}
+
 function getS3Client(config: StorageConfig): S3Client {
   const signature = JSON.stringify([
     config.region,
     config.endpoint,
     config.forcePathStyle,
     config.accessKeyId,
+    config.secretAccessKey,
+    config.sessionToken,
   ]);
   if (cachedS3ClientInstance && cachedS3ClientSignature === signature) {
     return cachedS3ClientInstance;
@@ -360,6 +375,7 @@ function getS3Client(config: StorageConfig): S3Client {
     clientConfig.credentials = {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,
+      ...(config.sessionToken ? { sessionToken: config.sessionToken } : {}),
     };
   }
 
@@ -589,14 +605,15 @@ export async function createPresignedReadUrl(
     throw new Error('Invalid storage key');
   }
 
+  const config = getStorageConfig();
+  const credentialSignature = adapterOverride ? 'override' : getCredentialSignature(config);
   const cached = presignedReadUrlCache.get(key);
-  if (cached && now < cached.expiresAt) {
+  if (cached && now < cached.expiresAt && cached.credentialSignature === credentialSignature) {
     presignedReadUrlCache.delete(key);
     presignedReadUrlCache.set(key, cached);
     return cached.url;
   }
 
-  const config = getStorageConfig();
   if (!adapterOverride && !config.bucket) {
     return join('/uploads', key);
   }
@@ -618,6 +635,7 @@ export async function createPresignedReadUrl(
   presignedReadUrlCache.set(key, {
     url: signedUrl,
     expiresAt: now + PRESIGN_READ_CACHE_TTL_MS,
+    credentialSignature,
   });
 
   return signedUrl;
