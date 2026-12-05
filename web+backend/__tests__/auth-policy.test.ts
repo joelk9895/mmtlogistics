@@ -40,6 +40,8 @@ describe('lib/auth-policy', () => {
     assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/driver/location', 'GET'), ['ADMIN', 'DISPATCHER']);
     assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/driver/jobs', 'GET'), ['ADMIN', 'DISPATCHER', 'DRIVER']);
     assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/upload', 'POST'), ['ADMIN', 'DISPATCHER', 'DRIVER']);
+    assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/upload/presign', 'POST'), ['ADMIN', 'DISPATCHER', 'DRIVER']);
+    assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/storage', 'GET'), ['ADMIN', 'DISPATCHER', 'DRIVER']);
     assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/admin/stats', 'GET'), ['ADMIN', 'DISPATCHER']);
     assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/vehicles/v-1', 'DELETE'), ['ADMIN', 'DISPATCHER']);
     assert.deepEqual(authPolicy.getRequiredRolesForApiPath('/api/vendors/vnd-1', 'PATCH'), ['ADMIN', 'DISPATCHER']);

@@ -1,12 +1,14 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { compressImageForFolder } from '@/utils/image-compression';
 
-const DEFAULT_HOST = 'https://mmtlogistics.vercel.app';
+const DEFAULT_HOST = 'https://mmtlogistics.amplify.app';
 
 const TOKEN_KEY = 'driver_auth_token';
 const SERVER_URL_KEY = 'driver_server_url';
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 const MAX_CACHED_RESPONSES = 50;
+const STORAGE_URL_CACHE_TTL_MS = 45 * 60 * 1000;
 
 export interface DriverUserResponse {
   id: string;
@@ -187,10 +189,12 @@ class ApiService {
   private token: string | null = null;
   private inFlightGetRequests = new Map<string, Promise<unknown>>();
   private cachedGetResponses = new Map<string, { etag: string; data: unknown }>();
+  private resolvedStorageUrls = new Map<string, { url: string; expiresAt: number }>();
   private timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS;
 
   clearResponseCache() {
     this.cachedGetResponses.clear();
+    this.resolvedStorageUrls.clear();
   }
 
   setRequestTimeoutMs(timeoutMs: number) {
@@ -230,6 +234,7 @@ class ApiService {
   async setServerUrl(url: string) {
     this.baseUrl = url.replace(/\/$/, '');
     this.cachedGetResponses.clear();
+    this.resolvedStorageUrls.clear();
     if (Platform.OS !== 'web') {
       await SecureStore.setItemAsync(SERVER_URL_KEY, this.baseUrl);
     } else {
@@ -245,6 +250,7 @@ class ApiService {
     this.token = token;
     this.inFlightGetRequests.clear();
     this.cachedGetResponses.clear();
+    this.resolvedStorageUrls.clear();
     if (Platform.OS !== 'web') {
       if (token) {
         await SecureStore.setItemAsync(TOKEN_KEY, token);
@@ -417,26 +423,125 @@ class ApiService {
     });
   }
 
-  async uploadFile(fileUri: string, fileName?: string, mimeType?: string) {
+  async resolveStorageUrl(uri: string): Promise<string> {
+    if (!uri) {
+      return uri;
+    }
+
+    if (!uri.includes('/api/storage')) {
+      if (uri.startsWith('/uploads/')) {
+        return `${this.baseUrl}${uri}`;
+      }
+      return uri;
+    }
+
+    const cacheKey = `${this.baseUrl}:${uri}`;
+    const cached = this.resolvedStorageUrls.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.url;
+    }
+
+    const parsedPath = uri.startsWith('http://') || uri.startsWith('https://')
+      ? new URL(uri).pathname + new URL(uri).search
+      : uri;
+    const separator = parsedPath.includes('?') ? '&' : '?';
+
+    try {
+      const result = await this.executeRequest<{ url?: string }>(
+        `${this.baseUrl}${parsedPath}${separator}mode=url`,
+        { method: 'GET' }
+      );
+      if (result.url) {
+        const resolved = result.url.startsWith('/') ? `${this.baseUrl}${result.url}` : result.url;
+        if (this.resolvedStorageUrls.size >= MAX_CACHED_RESPONSES) {
+          const oldestKey = this.resolvedStorageUrls.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.resolvedStorageUrls.delete(oldestKey);
+          }
+        }
+        this.resolvedStorageUrls.set(cacheKey, {
+          url: resolved,
+          expiresAt: Date.now() + STORAGE_URL_CACHE_TTL_MS,
+        });
+        return resolved;
+      }
+    } catch {
+    }
+
+    return uri.startsWith('/') ? `${this.baseUrl}${uri}` : uri;
+  }
+
+  async uploadFile(
+    fileUri: string,
+    fileName?: string,
+    mimeType?: string,
+    folder: string = 'general'
+  ): Promise<{ success?: boolean; url: string; key?: string; provider?: string; wasCompressed?: boolean }> {
+    const prepared = await compressImageForFolder(
+      fileUri,
+      mimeType || 'image/jpeg',
+      folder,
+      fileName
+    );
+    const name = prepared.fileName;
+    const type = prepared.mimeType;
+
+    const authHeaders: Record<string, string> = {};
+    if (this.token) {
+      authHeaders['Authorization'] = `Bearer ${this.token}`;
+    }
+
+    try {
+      const presignResponse = await this.executeRequest<{
+        mode?: 's3' | 'local';
+        uploadUrl?: string;
+        headers?: Record<string, string>;
+        url?: string;
+        key?: string;
+      }>(`${this.baseUrl}/api/upload/presign`, {
+        method: 'POST',
+        body: JSON.stringify({
+          filename: name,
+          contentType: type,
+          sizeBytes: 1024,
+          folder,
+        }),
+      });
+
+      if (presignResponse.mode === 's3' && presignResponse.uploadUrl && presignResponse.url) {
+        const localResponse = await fetch(prepared.uri);
+        const fileBlob = await localResponse.blob();
+        const s3PutResponse = await fetch(presignResponse.uploadUrl, {
+          method: 'PUT',
+          headers: presignResponse.headers || { 'Content-Type': type },
+          body: fileBlob,
+        });
+        if (s3PutResponse.ok) {
+          return {
+            success: true,
+            url: presignResponse.url,
+            key: presignResponse.key,
+            provider: 's3',
+            wasCompressed: prepared.wasCompressed,
+          };
+        }
+      }
+    } catch {
+    }
+
     const formData = new FormData();
-    const name = fileName || fileUri.split('/').pop() || 'proof.jpg';
-    const type = mimeType || 'image/jpeg';
+    formData.append('folder', folder);
 
     if (Platform.OS === 'web') {
-      const response = await fetch(fileUri);
+      const response = await fetch(prepared.uri);
       const blob = await response.blob();
       formData.append('file', blob, name);
     } else {
       formData.append('file', {
-        uri: Platform.OS === 'ios' ? fileUri.replace('file://', '') : fileUri,
+        uri: Platform.OS === 'ios' ? prepared.uri.replace('file://', '') : prepared.uri,
         name,
         type,
       } as unknown as Blob);
-    }
-
-    const headers: Record<string, string> = {};
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
     }
 
     const controller = new AbortController();
@@ -446,7 +551,7 @@ class ApiService {
       const url = `${this.baseUrl}/api/upload`;
       const res = await fetch(url, {
         method: 'POST',
-        headers,
+        headers: authHeaders,
         body: formData,
         signal: controller.signal,
       });
@@ -456,7 +561,17 @@ class ApiService {
         throw new Error(err.error || 'Failed to upload proof image');
       }
 
-      return res.json();
+      const uploaded = (await res.json()) as {
+        success?: boolean;
+        url: string;
+        key?: string;
+        provider?: string;
+        wasCompressed?: boolean;
+      };
+      return {
+        ...uploaded,
+        wasCompressed: prepared.wasCompressed || Boolean(uploaded.wasCompressed),
+      };
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error('Upload timed out. Check your connection and try again.');

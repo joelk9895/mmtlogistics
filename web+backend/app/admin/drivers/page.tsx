@@ -17,6 +17,7 @@ import {
 import { useKeyboard } from '@/components/KeyboardProvider';
 import DriverCalendar from '@/components/DriverCalendar';
 import MasterScheduleView from '@/components/MasterScheduleView';
+import { FileUploadField } from '@/components/ui/FileUploadField';
 import {
   CloseButton,
   EmptyState,
@@ -422,7 +423,6 @@ export default function DriversPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [editingDriverId, setEditingDriverId] = useState<string | null>(null);
   const [alertsExpanded, setAlertsExpanded] = useState(false);
 
@@ -478,28 +478,7 @@ export default function DriversPage() {
     setSubmitting(true);
     setError('');
     try {
-      let uploadedPhotoUrl = formData.profilePhotoUrl;
-
-      if (photoFile) {
-        const uploadData = new FormData();
-        uploadData.append('file', photoFile);
-
-        const uploadRes = await fetch('/api/upload', {
-          method: 'POST',
-          body: uploadData,
-        });
-
-        const uploadResult = await uploadRes.json();
-        if (uploadResult.success) {
-          uploadedPhotoUrl = uploadResult.url;
-        } else {
-          setError(uploadResult.error || 'Failed to upload photo');
-          setSubmitting(false);
-          return;
-        }
-      }
-
-      const submitData = { ...formData, profilePhotoUrl: uploadedPhotoUrl };
+      const submitData = { ...formData };
 
       const url = editingDriverId ? `/api/drivers/${editingDriverId}` : '/api/drivers';
       const method = editingDriverId ? 'PUT' : 'POST';
@@ -511,7 +490,6 @@ export default function DriversPage() {
       });
       if (res.ok) {
         setFormData({ ...initialForm });
-        setPhotoFile(null);
         setEditingDriverId(null);
         setIsFormOpen(false);
         setActiveTab('Personal');
@@ -902,14 +880,12 @@ export default function DriversPage() {
                 </div>
                 <div className="grid grid-cols-3 gap-4">
                   <Field label="Profile Photo">
-                    <input
-                      type="file"
+                    <FileUploadField
+                      value={formData.profilePhotoUrl}
+                      onChange={url => set('profilePhotoUrl', url)}
+                      folder="drivers/photos"
                       accept="image/*"
-                      className="w-full text-sm text-[var(--muted)] file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-[var(--surface)] file:text-[var(--foreground)] hover:file:bg-[var(--border)] cursor-pointer"
-                      onChange={e => {
-                        const file = e.target.files?.[0];
-                        if (file) setPhotoFile(file);
-                      }}
+                      placeholder="Upload driver photo or paste URL"
                     />
                   </Field>
                   <Field label="Gender">
@@ -1213,8 +1189,14 @@ export default function DriversPage() {
                   <Field label="Medical Certificate Expiry">
                     <input type="date" className={inputClass} value={formData.medicalCertExpiry} onChange={e => set('medicalCertExpiry', e.target.value)} />
                   </Field>
-                  <Field label="Certificate URL">
-                    <input className={inputClass} value={formData.medicalCertificateUrl} onChange={e => set('medicalCertificateUrl', e.target.value)} placeholder="URL to certificate" />
+                  <Field label="Medical Certificate">
+                    <FileUploadField
+                      value={formData.medicalCertificateUrl}
+                      onChange={url => set('medicalCertificateUrl', url)}
+                      folder="drivers/medical"
+                      accept="image/*,application/pdf"
+                      placeholder="Upload medical certificate or paste URL"
+                    />
                   </Field>
                 </div>
                 <Field label="Known Medical Conditions">

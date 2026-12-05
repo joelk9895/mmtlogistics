@@ -86,4 +86,26 @@ describe('services/proofService', () => {
     assert.equal(fallback.storageProvider, 'local_temporary');
     assert.equal(fallback.photoUrl, undefined);
   });
+
+  it('passes orders/proofs folder and records s3_bucket when uploaded to S3', async () => {
+    let capturedFolder: string | undefined;
+    api.uploadFile = async (_uri, _fileName, _mimeType, folder) => {
+      capturedFolder = folder;
+      return {
+        url: '/api/storage?key=orders%2Fproofs%2Fcam.jpg',
+        key: 'orders/proofs/cam.jpg',
+        provider: 's3',
+      };
+    };
+
+    const uploaded = await processAndUploadProof('file:///tmp/cam.jpg', {
+      orderId: 'ord-s3',
+      taskType: 'DROPOFF',
+    });
+
+    assert.equal(capturedFolder, 'orders/proofs');
+    assert.equal(uploaded.status, 'uploaded');
+    assert.equal(uploaded.storageProvider, 's3_bucket');
+    assert.equal(uploaded.photoUrl, '/api/storage?key=orders%2Fproofs%2Fcam.jpg');
+  });
 });

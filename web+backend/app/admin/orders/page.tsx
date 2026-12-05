@@ -13,6 +13,30 @@ import dynamic from 'next/dynamic';
 import { CloseButton, PageHeader, Skeleton } from '@/components/ui/AdminPrimitives';
 import { PRIMARY_BUTTON_CLASS, SHARED_INPUT_CLASS } from '@/lib/ui-styles';
 import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
+import { FileUploadField } from '@/components/ui/FileUploadField';
+
+function parseOrderAttachmentDetails(rawValue?: string | null): {
+  photoUrl: string | null;
+  referenceUrl: string | null;
+} {
+  if (!rawValue || !rawValue.trim()) {
+    return { photoUrl: null, referenceUrl: null };
+  }
+  const trimmed = rawValue.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const photoUrl = typeof parsed.photoUrl === 'string' && parsed.photoUrl ? parsed.photoUrl : null;
+      return { photoUrl, referenceUrl: null };
+    } catch {
+      return { photoUrl: null, referenceUrl: null };
+    }
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return { photoUrl: null, referenceUrl: trimmed };
+  }
+  return { photoUrl: null, referenceUrl: null };
+}
 
 const MapDisplay = dynamic(() => import('@/components/MapDisplay'), {
   ssr: false,
@@ -1279,7 +1303,15 @@ function OrdersPageContent() {
                         <Field label="DN number"><input className={inputClass} value={formData.deliveryNoteNumber} onChange={e => setFormData({ ...formData, deliveryNoteNumber: e.target.value })} /></Field>
                         <Field label="Invoice"><input className={inputClass} value={formData.invoiceNumber} onChange={e => setFormData({ ...formData, invoiceNumber: e.target.value })} /></Field>
                         <Field label="RFQ / SO"><input className={inputClass} value={formData.rfqNumber} onChange={e => setFormData({ ...formData, rfqNumber: e.target.value })} /></Field>
-                        <Field label="Attachments"><input className={inputClass} placeholder="URL or reference" value={formData.attachmentReferences} onChange={e => setFormData({ ...formData, attachmentReferences: e.target.value })} /></Field>
+                        <Field label="Attachments">
+                          <FileUploadField
+                            value={formData.attachmentReferences}
+                            onChange={url => setFormData({ ...formData, attachmentReferences: url })}
+                            folder="orders/attachments"
+                            accept="image/*,application/pdf"
+                            placeholder="Upload attachment or paste URL"
+                          />
+                        </Field>
                       </div>
                     </CollapsibleSection>
                   </div>
@@ -1993,6 +2025,39 @@ function OrdersPageContent() {
                   </div>
                 </div>
               </div>
+
+              {(() => {
+                const attachmentInfo = parseOrderAttachmentDetails(selectedOrder.attachmentReferences);
+                const displayUrl = attachmentInfo.photoUrl || attachmentInfo.referenceUrl;
+                if (!displayUrl) {
+                  return null;
+                }
+                return (
+                  <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)]/30">
+                    <div className="flex items-center justify-between mb-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                        {attachmentInfo.photoUrl ? 'Proof Photo' : 'Order Attachment'}
+                      </h3>
+                      <a
+                        href={displayUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+                      >
+                        <span>Open</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                    {!displayUrl.toLowerCase().includes('.pdf') && (
+                      <img
+                        src={displayUrl}
+                        alt="Order attachment"
+                        className="max-h-48 rounded-lg border border-[var(--border)] object-contain"
+                      />
+                    )}
+                  </div>
+                );
+              })()}
 
               {selectedOrder.notes && (
                 <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)]/30">

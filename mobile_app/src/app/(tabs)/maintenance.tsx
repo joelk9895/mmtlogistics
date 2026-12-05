@@ -253,8 +253,13 @@ export default function MaintenanceScreen() {
       let uploadedPhotoUrl: string | undefined;
       if (issuePhotoUri) {
         try {
-          const uploadRes = await api.uploadFile(issuePhotoUri, `defect-${Date.now()}.jpg`);
-          uploadedPhotoUrl = uploadRes?.url || uploadRes?.fileUrl;
+          const uploadRes = await api.uploadFile(
+            issuePhotoUri,
+            `defect-${Date.now()}.jpg`,
+            'image/jpeg',
+            'maintenance/photos'
+          );
+          uploadedPhotoUrl = uploadRes?.url;
         } catch (uploadErr) {
           console.warn('Photo upload failed, continuing with report:', uploadErr);
         }

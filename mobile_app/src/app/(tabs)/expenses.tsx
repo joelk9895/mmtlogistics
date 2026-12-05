@@ -123,7 +123,12 @@ export default function ExpensesScreen() {
       let receiptUrl: string | undefined = undefined;
 
       if (receiptImage) {
-        const uploadRes = await api.uploadFile(receiptImage);
+        const uploadRes = await api.uploadFile(
+          receiptImage,
+          `receipt-${Date.now()}.jpg`,
+          'image/jpeg',
+          'expenses/receipts'
+        );
         receiptUrl = uploadRes?.url;
       }
 

@@ -15,11 +15,11 @@ import {
   KeyboardAvoidingView,
   TouchableWithoutFeedback,
 } from 'react-native';
-import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@/services/api';
+import { StorageImage } from '@/components/StorageImage';
 import { AppleSymbol } from '@/components/glass/AppleSymbol';
 import { Fonts, MinimalTheme } from '@/constants/theme';
 
@@ -79,6 +79,8 @@ export default function DocumentsScreen() {
   const [expiryDate, setExpiryDate] = useState('');
   const [notes, setNotes] = useState('');
   const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [fileMimeType, setFileMimeType] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
   const fetchDocuments = useCallback(async () => {
@@ -147,7 +149,10 @@ export default function DocumentsScreen() {
       }
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setFileUrl(result.assets[0].uri);
+        const asset = result.assets[0];
+        setFileUrl(asset.uri);
+        setFileName(asset.fileName || `document-${Date.now()}.jpg`);
+        setFileMimeType(asset.mimeType || 'image/jpeg');
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to pick image.');
@@ -162,9 +167,12 @@ export default function DocumentsScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setFileUrl(result.assets[0].uri);
+        const asset = result.assets[0];
+        setFileUrl(asset.uri);
+        setFileName(asset.name);
+        setFileMimeType(asset.mimeType || 'application/pdf');
         if (!title) {
-          setTitle(result.assets[0].name.replace(/\.[^/.]+$/, ''));
+          setTitle(asset.name.replace(/\.[^/.]+$/, ''));
         }
       }
     } catch (error) {
@@ -180,6 +188,25 @@ export default function DocumentsScreen() {
 
     setSubmitting(true);
     try {
+      let persistedFileUrl = fileUrl;
+      const shouldUploadFile = Boolean(
+        fileUrl &&
+          !fileUrl.includes('/api/storage') &&
+          !fileUrl.startsWith('http://') &&
+          !fileUrl.startsWith('https://')
+      );
+
+      if (shouldUploadFile && fileUrl) {
+        const folder = docCategory === 'vehicle' ? 'vehicles/documents' : 'drivers/documents';
+        const uploadResult = await api.uploadFile(
+          fileUrl,
+          fileName || undefined,
+          fileMimeType || 'image/jpeg',
+          folder
+        );
+        persistedFileUrl = uploadResult.url;
+      }
+
       await api.uploadDocument({
         forVehicle: docCategory === 'vehicle',
         title: title.trim(),
@@ -187,7 +214,7 @@ export default function DocumentsScreen() {
         referenceNo: referenceNo.trim() || undefined,
         expiryDate: expiryDate.trim() ? new Date(expiryDate.trim()).toISOString() : undefined,
         notes: notes.trim() || undefined,
-        fileUrl: fileUrl || undefined,
+        fileUrl: persistedFileUrl || undefined,
       });
 
       Alert.alert('Success', 'Document successfully uploaded and saved.');
@@ -208,12 +235,21 @@ export default function DocumentsScreen() {
     setExpiryDate('');
     setNotes('');
     setFileUrl(null);
+    setFileName(null);
+    setFileMimeType(null);
   };
 
-  const openDocumentViewer = (uri?: string | null) => {
+  const openDocumentViewer = async (uri?: string | null) => {
     if (!uri) return;
     if (uri.startsWith('http://') || uri.startsWith('https://')) {
       Linking.openURL(uri);
+    } else if (uri.includes('/api/storage') || uri.startsWith('/uploads/')) {
+      const resolvedUrl = await api.resolveStorageUrl(uri);
+      if (resolvedUrl.toLowerCase().includes('.pdf')) {
+        Linking.openURL(resolvedUrl);
+      } else {
+        setPreviewImage(resolvedUrl);
+      }
     } else {
       setPreviewImage(uri);
     }
@@ -689,8 +725,8 @@ export default function DocumentsScreen() {
             <AppleSymbol iosName="xmark.circle.fill" fallbackName="close-circle" size={34} color="#FFFFFF" />
           </TouchableOpacity>
           {previewImage && (
-            <ExpoImage
-              source={{ uri: previewImage }}
+            <StorageImage
+              uri={previewImage}
               style={styles.fullscreenImage}
               contentFit="contain"
               cachePolicy="memory-disk"

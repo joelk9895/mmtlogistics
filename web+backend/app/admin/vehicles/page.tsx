@@ -43,6 +43,7 @@ import {
   SHARED_INPUT_CLASS,
 } from '@/lib/ui-styles';
 import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
+import { FileUploadField } from '@/components/ui/FileUploadField';
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -420,7 +421,7 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
   };
 
   // ── Document Form Handler ──
-  const [dForm, setDForm] = useState({ documentType: 'ISTIMARA', title: '', issueDate: '', expiryDate: '', issuedBy: '', referenceNo: '', notes: '' });
+  const [dForm, setDForm] = useState({ documentType: 'ISTIMARA', title: '', issueDate: '', expiryDate: '', issuedBy: '', referenceNo: '', fileUrl: '', notes: '' });
   const handleAddDocument = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -431,7 +432,7 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
       });
       if (res.ok) {
         setShowDocumentForm(false);
-        setDForm({ documentType: 'ISTIMARA', title: '', issueDate: '', expiryDate: '', issuedBy: '', referenceNo: '', notes: '' });
+        setDForm({ documentType: 'ISTIMARA', title: '', issueDate: '', expiryDate: '', issuedBy: '', referenceNo: '', fileUrl: '', notes: '' });
         fetchVehicleDetail();
       }
     } catch (e) { console.error(e); }
@@ -947,6 +948,15 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                         <input value={dForm.issuedBy} onChange={e => setDForm({ ...dForm, issuedBy: e.target.value })} className={inputClass} placeholder="Muroor" />
                       </Field>
                     </div>
+                    <Field label="Document File">
+                      <FileUploadField
+                        value={dForm.fileUrl}
+                        onChange={url => setDForm({ ...dForm, fileUrl: url })}
+                        folder="vehicles/documents"
+                        accept="application/pdf,image/*"
+                        placeholder="Upload Istimara, Insurance, or MVPI certificate"
+                      />
+                    </Field>
                     <button type="submit" className="text-xs font-medium px-4 py-2 bg-[var(--foreground)] text-[var(--background)] rounded-md hover:opacity-90">Save Document</button>
                   </form>
                 )}
@@ -976,6 +986,16 @@ function VehicleDetail({ vehicle: initialVehicle, onClose, onRefresh }: { vehicl
                           <span>Expires: {formatDate(doc.expiryDate)}</span>
                         </div>
                         {doc.issuedBy && <p className="text-xs text-[var(--muted)] mt-1">By: {doc.issuedBy}</p>}
+                        {doc.fileUrl && (
+                          <a
+                            href={doc.fileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block mt-2 text-xs font-medium text-[var(--accent)] hover:underline"
+                          >
+                            View Document
+                          </a>
+                        )}
                       </div>
                     );
                   })}
@@ -1338,6 +1358,15 @@ export default function VehiclesPage() {
                     </select>
                   </Field>
                 </div>
+                <Field label="Vehicle Photo">
+                  <FileUploadField
+                    value={(formData.photoUrl as string) || ''}
+                    onChange={url => setField('photoUrl', url)}
+                    folder="vehicles/photos"
+                    accept="image/*"
+                    placeholder="Upload vehicle photo or paste URL"
+                  />
+                </Field>
               </div>
             )}
 

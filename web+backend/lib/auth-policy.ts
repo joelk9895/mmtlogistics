@@ -74,7 +74,7 @@ export function getRequiredRolesForApiPath(
     return OPERATIONAL_ROLES;
   }
 
-  if (pathname === '/api/upload') {
+  if (pathname === '/api/upload' || pathname === '/api/upload/presign' || pathname === '/api/storage') {
     return OPERATIONAL_ROLES;
   }
 

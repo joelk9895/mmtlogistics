@@ -193,7 +193,7 @@ export default function LoginScreen() {
                 style={styles.configInput}
                 value={tempUrl}
                 onChangeText={setTempUrl}
-                placeholder="https://mmtlogistics.vercel.app"
+                placeholder="https://mmtlogistics.amplify.app"
                 placeholderTextColor="#636366"
                 autoCapitalize="none"
               />

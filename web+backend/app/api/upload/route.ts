@@ -1,46 +1,59 @@
 import { NextResponse } from 'next/server';
-import { writeFile, mkdir } from 'fs/promises';
-import { join } from 'path';
 import { authenticate } from '@/lib/auth';
 import { OPERATIONAL_ROLES } from '@/lib/auth-policy';
+import {
+  MAX_PROXY_UPLOAD_BYTES,
+  normalizeStorageFolder,
+  uploadObjectToStorage,
+  validateUploadFile,
+} from '@/lib/storage';
 
 export async function POST(request: Request) {
   const authError = await authenticate(request, OPERATIONAL_ROLES);
-  if (authError) return authError;
+  if (authError) {
+    return authError;
+  }
 
   try {
-    const data = await request.formData();
-    const fileEntry = data.get('file');
-    const file: File | null = fileEntry instanceof File ? fileEntry : null;
+    const formData = await request.formData();
+    const fileEntry = formData.get('file');
+    const folderEntry = formData.get('folder');
+    const file = fileEntry instanceof File ? fileEntry : null;
+    const requestedFolder = typeof folderEntry === 'string' ? folderEntry : null;
 
     if (!file) {
       return NextResponse.json({ success: false, error: 'No file uploaded' }, { status: 400 });
     }
 
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
+    const validation = validateUploadFile({
+      filename: file.name,
+      contentType: file.type,
+      sizeBytes: file.size,
+      maxBytes: MAX_PROXY_UPLOAD_BYTES,
+    });
 
-    // Create a unique filename
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    const ext = file.name.split('.').pop();
-    const filename = `${file.name.replace(`.${ext}`, '')}-${uniqueSuffix}.${ext}`;
-
-    // Ensure the uploads directory exists
-    const uploadDir = join(process.cwd(), 'public', 'uploads');
-    try {
-      await mkdir(uploadDir, { recursive: true });
-    } catch (e) {
-      console.error('Error creating uploads directory:', e);
+    if (!validation.ok) {
+      return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
     }
 
-    const path = join(uploadDir, filename);
-    await writeFile(path, buffer);
-    console.log(`Uploaded file saved at ${path}`);
+    const bytes = await file.arrayBuffer();
+    const buffer = Buffer.from(bytes);
+    const folder = normalizeStorageFolder(requestedFolder);
 
-    // Return the URL to access the file (relative to public directory)
-    const fileUrl = `/uploads/${filename}`;
+    const uploaded = await uploadObjectToStorage({
+      filename: file.name,
+      contentType: validation.normalizedMimeType,
+      body: buffer,
+      folder,
+    });
 
-    return NextResponse.json({ success: true, url: fileUrl });
+    return NextResponse.json({
+      success: true,
+      url: uploaded.url,
+      key: uploaded.key,
+      provider: uploaded.provider,
+      wasCompressed: uploaded.wasCompressed,
+    });
   } catch (error) {
     console.error('Error handling upload:', error);
     return NextResponse.json({ success: false, error: 'Failed to upload file' }, { status: 500 });

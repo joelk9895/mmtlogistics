@@ -24,6 +24,7 @@ export const mobileJiti = createJiti(import.meta.url, {
     'expo-location': path.join(mobileRoot, '__tests__/mocks/expo-location.ts'),
     'expo-linking': path.join(mobileRoot, '__tests__/mocks/expo-linking.ts'),
     'expo-image-picker': path.join(mobileRoot, '__tests__/mocks/expo-image-picker.ts'),
+    'expo-image-manipulator': path.join(mobileRoot, '__tests__/mocks/expo-image-manipulator.ts'),
     'expo-secure-store': path.join(mobileRoot, '__tests__/mocks/expo-secure-store.ts'),
   },
 });

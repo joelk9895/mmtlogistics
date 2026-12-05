@@ -28,6 +28,14 @@ import { CloseButton, PageHeader } from '@/components/ui/AdminPrimitives';
 import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SHARED_INPUT_CLASS } from '@/lib/ui-styles';
 import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
 
+function extractMaintenancePhotoUrl(notes?: string | null): string | null {
+  if (!notes) {
+    return null;
+  }
+  const match = notes.match(/Photo:\s*([^\s|]+)/i);
+  return match?.[1] || null;
+}
+
 /* ─── Types ─── */
 
 type MaintenanceType = 'PREVENTIVE' | 'CORRECTIVE' | 'EMERGENCY' | 'SCHEDULED' | 'OVERHAUL';
@@ -1606,6 +1614,33 @@ function MaintenanceContent() {
                   </p>
                 </div>
               )}
+
+              {(() => {
+                const defectPhotoUrl = extractMaintenancePhotoUrl(selectedRecordForDetail.notes);
+                if (!defectPhotoUrl) {
+                  return null;
+                }
+                return (
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-semibold text-[var(--muted)]">Reported Photo:</span>
+                      <a
+                        href={defectPhotoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-medium text-[var(--accent)] hover:underline"
+                      >
+                        Open Original
+                      </a>
+                    </div>
+                    <img
+                      src={defectPhotoUrl}
+                      alt="Reported defect"
+                      className="max-h-48 rounded-lg border border-[var(--border)] object-contain bg-[var(--surface)]"
+                    />
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex items-center justify-between px-5 py-3 border-t border-[var(--border)] bg-[var(--surface)]/50">

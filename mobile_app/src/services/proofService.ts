@@ -109,10 +109,10 @@ export async function processAndUploadProof(
   if (photoUri) {
     try {
       const filename = `proof-${metadata.orderId}-${metadata.taskType.toLowerCase()}-${Date.now()}.jpg`;
-      const uploadRes = await api.uploadFile(photoUri, filename, 'image/jpeg');
+      const uploadRes = await api.uploadFile(photoUri, filename, 'image/jpeg', 'orders/proofs');
       if (uploadRes?.url) {
         photoUrl = uploadRes.url;
-        storageProvider = 'server_upload';
+        storageProvider = uploadRes.provider === 's3' ? 's3_bucket' : 'server_upload';
         status = 'uploaded';
       }
     } catch (uploadError: any) {

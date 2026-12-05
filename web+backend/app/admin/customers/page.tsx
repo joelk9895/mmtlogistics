@@ -18,6 +18,7 @@ import {
   getStatusStyle,
 } from '@/lib/ui-styles';
 import { isAbortError, useDebouncedValue } from '@/lib/use-debounced-value';
+import { FileUploadField } from '@/components/ui/FileUploadField';
 
 type ContactEntry = {
   name: string;
@@ -989,8 +990,14 @@ export default function CustomersPage() {
                     <Field label="Contract End">
                       <input type="date" className={inputClass} value={formData.contractEndDate} onChange={e => set('contractEndDate', e.target.value)} />
                     </Field>
-                    <Field label="Contract Document URL">
-                      <input className={inputClass} value={formData.contractDocUrl} onChange={e => set('contractDocUrl', e.target.value)} placeholder="/uploads/contracts/..." />
+                    <Field label="Contract Document">
+                      <FileUploadField
+                        value={formData.contractDocUrl}
+                        onChange={url => set('contractDocUrl', url)}
+                        folder="customers/contracts"
+                        accept="application/pdf,image/*"
+                        placeholder="Upload contract PDF or paste URL"
+                      />
                     </Field>
                   </div>
                 </div>
@@ -1048,8 +1055,14 @@ export default function CustomersPage() {
                   <Field label="Tags" hint="Comma-separated for filtering">
                     <input className={inputClass} value={formData.tags} onChange={e => set('tags', e.target.value)} placeholder="VIP, cold-chain, hazmat" />
                   </Field>
-                  <Field label="Logo URL">
-                    <input className={inputClass} value={formData.logoUrl} onChange={e => set('logoUrl', e.target.value)} placeholder="/uploads/logos/..." />
+                  <Field label="Company Logo">
+                    <FileUploadField
+                      value={formData.logoUrl}
+                      onChange={url => set('logoUrl', url)}
+                      folder="customers/logos"
+                      accept="image/*"
+                      placeholder="Upload company logo or paste URL"
+                    />
                   </Field>
                 </div>
                 <Field label="Notes">

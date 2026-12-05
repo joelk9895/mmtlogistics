@@ -14,7 +14,7 @@ describe('services/api: ApiService', () => {
     secureStoreMap.clear();
     Platform.OS = 'ios';
     await api.setToken(null);
-    await api.setServerUrl('https://mmtlogistics.vercel.app');
+    await api.setServerUrl('https://mmtlogistics.amplify.app');
   });
 
   afterEach(() => {
@@ -40,7 +40,7 @@ describe('services/api: ApiService', () => {
   it('init ignores localhost URLs and falls back to default production host', async () => {
     secureStoreMap.set('driver_server_url', 'http://localhost:3000');
     await api.init();
-    assert.equal(api.getServerUrl(), 'https://mmtlogistics.vercel.app');
+    assert.equal(api.getServerUrl(), 'https://mmtlogistics.amplify.app');
   });
 
   it('login stores token and attaches Bearer header on subsequent requests; logout clears token', async () => {
@@ -119,7 +119,7 @@ describe('services/api: ApiService', () => {
     });
     await api.updateVehicleOdometer(15420);
 
-    const endpoints = requests.map((r) => `${r.method} ${r.url.replace('https://mmtlogistics.vercel.app', '')}`);
+    const endpoints = requests.map((r) => `${r.method} ${r.url.replace('https://mmtlogistics.amplify.app', '')}`);
     assert.deepEqual(endpoints, [
       'GET /api/driver/me',
       'POST /api/driver/location',
@@ -249,5 +249,78 @@ describe('services/api: ApiService', () => {
     const freshJobs = await api.getJobs();
     assert.deepEqual(freshJobs, { orders: [{ id: 'ord-fresh' }] });
     assert.equal(capturedIfNoneMatch[3], null);
+  });
+
+  it('uploads directly to presigned S3 URL and caches resolved storage read URLs', async () => {
+    await api.setToken('drv-tok');
+    api.clearResponseCache();
+
+    const capturedMethods: string[] = [];
+    const capturedUrls: string[] = [];
+    let presignReadCount = 0;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const requestUrl = typeof input === 'string' ? input : input.toString();
+      capturedUrls.push(requestUrl);
+      capturedMethods.push(init?.method || 'GET');
+
+      if (requestUrl.includes('/api/upload/presign')) {
+        return new Response(
+          JSON.stringify({
+            mode: 's3',
+            uploadUrl: 'https://bucket.s3.amazonaws.com/orders/proofs/photo.jpg?sig=1',
+            headers: { 'Content-Type': 'image/jpeg' },
+            url: '/api/storage?key=orders%2Fproofs%2Fphoto.jpg',
+            key: 'orders/proofs/photo.jpg',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (requestUrl.startsWith('file://')) {
+        return new Response(new Blob(['photo-bytes'], { type: 'image/jpeg' }), { status: 200 });
+      }
+
+      if (requestUrl.startsWith('https://bucket.s3.amazonaws.com/')) {
+        return new Response(null, { status: 200 });
+      }
+
+      if (requestUrl.includes('/api/storage') && requestUrl.includes('mode=url')) {
+        presignReadCount += 1;
+        return new Response(
+          JSON.stringify({
+            url: 'https://bucket.s3.amazonaws.com/orders/proofs/photo.jpg?readSig=abc',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(JSON.stringify({}), { status: 404 });
+    }) as typeof fetch;
+
+    const uploadResult = await api.uploadFile(
+      'file:///tmp/photo.jpg',
+      'photo.jpg',
+      'image/jpeg',
+      'orders/proofs'
+    );
+
+    assert.equal(uploadResult.provider, 's3');
+    assert.equal(uploadResult.key, 'orders/proofs/photo.jpg');
+    assert.equal(uploadResult.url, '/api/storage?key=orders%2Fproofs%2Fphoto.jpg');
+    assert.ok(capturedMethods.includes('PUT'));
+
+    const firstResolved = await api.resolveStorageUrl('/api/storage?key=orders%2Fproofs%2Fphoto.jpg');
+    const secondResolved = await api.resolveStorageUrl('/api/storage?key=orders%2Fproofs%2Fphoto.jpg');
+
+    assert.equal(
+      firstResolved,
+      'https://bucket.s3.amazonaws.com/orders/proofs/photo.jpg?readSig=abc'
+    );
+    assert.equal(secondResolved, firstResolved);
+    assert.equal(presignReadCount, 1);
+
+    const legacyResolved = await api.resolveStorageUrl('/uploads/legacy.jpg');
+    assert.ok(legacyResolved.endsWith('/uploads/legacy.jpg'));
   });
 });
