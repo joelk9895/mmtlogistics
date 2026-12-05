@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { promisify } from 'node:util';
-import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import {
   buildApiCacheKey,
   readCachedApiEntry,
@@ -8,14 +6,6 @@ import {
   writeCachedApiEntry,
 } from './api-cache';
 
-const brotliCompressAsync = promisify(brotliCompress);
-const gzipAsync = promisify(gzip);
-
-export const COMPRESSION_THRESHOLD_BYTES = 1024;
-export const BROTLI_API_QUALITY = 4;
-export const GZIP_API_LEVEL = 6;
-
-export type SupportedEncoding = 'br' | 'gzip';
 export type CacheHitStatus = 'HIT' | 'MISS' | 'BYPASS';
 
 export interface ApiCacheControlOptions {
@@ -40,61 +30,15 @@ export interface CachedEndpointOptions {
   scopeKey?: string;
 }
 
+const ETAG_FORMAT_VERSION = 'utf8-v2';
+
 export function computeWeakEtag(serializedJson: string): string {
-  const digest = createHash('sha1').update(serializedJson).digest('base64url');
-  return `W/"${digest}"`;
-}
-
-function parseEncodingQuality(parameters: string[]): number {
-  for (const parameter of parameters) {
-    const trimmed = parameter.trim().toLowerCase();
-    if (!trimmed.startsWith('q=')) {
-      continue;
-    }
-    const parsedQuality = Number(trimmed.slice(2));
-    if (Number.isFinite(parsedQuality)) {
-      return parsedQuality;
-    }
-  }
-  return 1;
-}
-
-export function selectResponseEncoding(acceptEncodingHeader: string | null): SupportedEncoding | null {
-  if (!acceptEncodingHeader) {
-    return null;
-  }
-
-  let brotliQuality = 0;
-  let gzipQuality = 0;
-
-  for (const token of acceptEncodingHeader.split(',')) {
-    const parts = token.trim().split(';');
-    const encodingName = parts[0]?.trim().toLowerCase();
-    if (!encodingName) {
-      continue;
-    }
-
-    const quality = parseEncodingQuality(parts.slice(1));
-    if (quality <= 0) {
-      continue;
-    }
-
-    if (encodingName === 'br' || encodingName === '*') {
-      brotliQuality = Math.max(brotliQuality, encodingName === '*' ? quality * 0.5 : quality);
-    } else if (encodingName === 'gzip') {
-      gzipQuality = Math.max(gzipQuality, quality);
-    }
-  }
-
-  if (brotliQuality === 0 && gzipQuality === 0) {
-    return null;
-  }
-
-  if (brotliQuality >= gzipQuality && brotliQuality > 0) {
-    return 'br';
-  }
-
-  return 'gzip';
+  const digest = createHash('sha1')
+    .update(ETAG_FORMAT_VERSION)
+    .update(':')
+    .update(serializedJson)
+    .digest('base64url');
+  return `W/"v2-${digest}"`;
 }
 
 function normalizeEtagValue(rawTag: string): string {
@@ -140,30 +84,6 @@ export function buildCacheControlHeader(options?: ApiCacheControlOptions): strin
   return `private, max-age=${maxAge}`;
 }
 
-export async function compressSerializedPayload(
-  serializedJson: string,
-  encoding: SupportedEncoding
-): Promise<Uint8Array<ArrayBuffer>> {
-  const sourceBuffer = Buffer.from(serializedJson, 'utf8');
-
-  if (encoding === 'br') {
-    const compressed = await brotliCompressAsync(sourceBuffer, {
-      params: {
-        [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-        [zlibConstants.BROTLI_PARAM_QUALITY]: BROTLI_API_QUALITY,
-      },
-    });
-    const payloadBytes = new Uint8Array(compressed.byteLength);
-    payloadBytes.set(compressed);
-    return payloadBytes;
-  }
-
-  const compressed = await gzipAsync(sourceBuffer, { level: GZIP_API_LEVEL });
-  const payloadBytes = new Uint8Array(compressed.byteLength);
-  payloadBytes.set(compressed);
-  return payloadBytes;
-}
-
 export async function createOptimizedJsonResponse(
   request: Request,
   payload: unknown,
@@ -191,20 +111,6 @@ export async function createOptimizedJsonResponse(
   }
 
   headers.set('Content-Type', 'application/json; charset=utf-8');
-
-  const byteLength = Buffer.byteLength(serializedJson, 'utf8');
-  const selectedEncoding =
-    byteLength >= COMPRESSION_THRESHOLD_BYTES
-      ? selectResponseEncoding(request.headers.get('accept-encoding'))
-      : null;
-
-  if (selectedEncoding) {
-    const compressedBytes = await compressSerializedPayload(serializedJson, selectedEncoding);
-    headers.set('Content-Encoding', selectedEncoding);
-    headers.set('Content-Length', String(compressedBytes.byteLength));
-    return new Response(compressedBytes, { status, headers });
-  }
-
   return new Response(serializedJson, { status, headers });
 }
 

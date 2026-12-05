@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,28 +20,20 @@ describe('lib/api-response', () => {
     apiCache.clearApiCache();
   });
 
-  it('selects optimal encoding respecting q-values and explicit opt-outs', () => {
-    assert.equal(apiResponse.selectResponseEncoding(null), null);
-    assert.equal(apiResponse.selectResponseEncoding('gzip, deflate, br'), 'br');
-    assert.equal(apiResponse.selectResponseEncoding('gzip, deflate'), 'gzip');
-    assert.equal(apiResponse.selectResponseEncoding('br;q=0.4, gzip;q=0.9'), 'gzip');
-    assert.equal(apiResponse.selectResponseEncoding('br;q=0, gzip;q=0'), null);
-    assert.equal(apiResponse.selectResponseEncoding('identity'), null);
-  });
-
   it('computes consistent weak ETags and matches If-None-Match headers', () => {
     const etag = apiResponse.computeWeakEtag('{"ok":true}');
 
-    assert.ok(etag.startsWith('W/"'));
+    assert.ok(etag.startsWith('W/"v2-'));
     assert.equal(apiResponse.matchesIfNoneMatch(null, etag), false);
     assert.equal(apiResponse.matchesIfNoneMatch('  ', etag), false);
     assert.equal(apiResponse.matchesIfNoneMatch('*', etag), true);
     assert.equal(apiResponse.matchesIfNoneMatch(etag, etag), true);
     assert.equal(apiResponse.matchesIfNoneMatch(`"other", ${etag.slice(2)}`, etag), true);
     assert.equal(apiResponse.matchesIfNoneMatch('"mismatch"', etag), false);
+    assert.equal(apiResponse.matchesIfNoneMatch('W/"legacyUnversionedDigest"', etag), false);
   });
 
-  it('formats private Cache-Control directives and compresses payloads above threshold', async () => {
+  it('formats private Cache-Control directives and returns plain JSON without forbidden Content-Encoding headers', async () => {
     assert.equal(apiResponse.buildCacheControlHeader(undefined), 'no-store');
     assert.equal(apiResponse.buildCacheControlHeader({ noStore: true }), 'no-store');
     assert.equal(
@@ -50,33 +41,25 @@ describe('lib/api-response', () => {
       'private, max-age=30, stale-while-revalidate=60'
     );
 
-    const largePayload = { items: Array.from({ length: 80 }, (_, index) => ({ id: index, name: `Vehicle-${index}` })) };
+    const largePayload = {
+      items: Array.from({ length: 80 }, (_, index) => ({ id: index, name: `Vehicle-${index}` })),
+    };
 
-    const brotliRequest = new Request('http://localhost:3000/api/vehicles', {
+    const request = new Request('http://localhost:3000/api/vehicles', {
       headers: { 'accept-encoding': 'gzip, br' },
     });
-    const brotliResponse = await apiResponse.createOptimizedJsonResponse(brotliRequest, largePayload, {
+    const response = await apiResponse.createOptimizedJsonResponse(request, largePayload, {
       cacheControl: { maxAgeSeconds: 30 },
     });
-    assert.equal(brotliResponse.status, 200);
-    assert.equal(brotliResponse.headers.get('content-encoding'), 'br');
-    assert.equal(brotliResponse.headers.get('vary'), 'Accept-Encoding, Cookie, Authorization');
-    const decompressedBrotli = JSON.parse(brotliDecompressSync(Buffer.from(await brotliResponse.arrayBuffer())).toString('utf8'));
-    assert.equal(decompressedBrotli.items.length, 80);
 
-    const gzipRequest = new Request('http://localhost:3000/api/vehicles', {
-      headers: { 'accept-encoding': 'gzip' },
-    });
-    const gzipResponse = await apiResponse.createOptimizedJsonResponse(gzipRequest, largePayload, {
-      cacheControl: { maxAgeSeconds: 30 },
-    });
-    assert.equal(gzipResponse.headers.get('content-encoding'), 'gzip');
-    const decompressedGzip = JSON.parse(gunzipSync(Buffer.from(await gzipResponse.arrayBuffer())).toString('utf8'));
-    assert.equal(decompressedGzip.items[0].name, 'Vehicle-0');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-encoding'), null);
+    assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8');
+    assert.equal(response.headers.get('vary'), 'Accept-Encoding, Cookie, Authorization');
 
-    const smallPayload = { ok: true };
-    const smallResponse = await apiResponse.createOptimizedJsonResponse(brotliRequest, smallPayload);
-    assert.equal(smallResponse.headers.get('content-encoding'), null);
+    const parsedBody = await response.json();
+    assert.equal(parsedBody.items.length, 80);
+    assert.equal(parsedBody.items[0].name, 'Vehicle-0');
   });
 
   it('serves MISS, HIT, 304 Not Modified, and invalidation cleanly via respondWithCachedPayload', async () => {
