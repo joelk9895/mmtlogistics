@@ -6,6 +6,7 @@ import { useTheme } from './ThemeProvider';
 import { useKeyboard } from './KeyboardProvider';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
+  BarChart3,
   Building2,
   IdCard,
   Keyboard,
@@ -44,6 +45,8 @@ function renderNavigationIcon(iconKey: AdminIconKey, className: string) {
       return <Package className={className} />;
     case 'customers':
       return <Users className={className} />;
+    case 'reports':
+      return <BarChart3 className={className} />;
     case 'drivers':
       return <IdCard className={className} />;
     case 'vehicles':
@@ -218,7 +221,7 @@ export default function Sidebar() {
 
   return (
     <>
-      <aside className="w-56 border-r border-[var(--border)] flex flex-col bg-[var(--card)] shrink-0 h-screen sticky top-0">
+      <aside className="w-56 border-r border-[var(--border)] flex flex-col bg-[var(--card)] shrink-0 h-screen sticky top-0 print:hidden">
         <div className="px-5 py-5 border-b border-[var(--border)]">
           <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 bg-[var(--accent)] rounded-md flex items-center justify-center text-white text-xs font-bold">

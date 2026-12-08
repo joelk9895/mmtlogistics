@@ -19,6 +19,7 @@ export const prismaState = {
   }),
   driverFindMany: async (_args: any): Promise<any[]> => [],
   customerFindUnique: async (_args: any): Promise<any> => null,
+  customerFindMany: async (_args: any): Promise<any[]> => [],
   customerUpdate: async (args: any): Promise<any> => ({
     id: args?.where?.id || args?.where?.accountNumber || 'cus-1',
     ...args?.data,
@@ -137,6 +138,7 @@ const prisma = {
   },
   customer: {
     findUnique: (args: any) => prismaState.customerFindUnique(args),
+    findMany: (args: any) => prismaState.customerFindMany(args),
     update: (args: any) => prismaState.customerUpdate(args),
     create: (args: any) => prismaState.customerCreate(args),
     groupBy: (args: any) => prismaState.customerGroupBy(args),

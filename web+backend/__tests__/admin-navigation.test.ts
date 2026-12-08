@@ -72,6 +72,10 @@ describe('lib/admin-navigation: filterNavigationItems and filterQuickActions', (
     const actionMatches = filterQuickActions('maintenance');
     assert.equal(actionMatches.length, 1);
     assert.equal(actionMatches[0]?.href, '/admin/maintenance');
+    const kpiMatches = filterNavigationItems('kpi');
+    assert.equal(kpiMatches.length, 1);
+    assert.equal(kpiMatches[0]?.href, '/admin/reports');
+    assert.equal(isNavigationItemActive('/admin/reports', '/admin/reports'), true);
   });
 
   it('returns empty array when no item matches query', () => {

@@ -2,6 +2,7 @@ export type AdminIconKey =
   | 'overview'
   | 'orders'
   | 'customers'
+  | 'reports'
   | 'drivers'
   | 'vehicles'
   | 'vehicleTypes'
@@ -30,6 +31,7 @@ export const ADMIN_NAVIGATION_ITEMS: AdminNavigationItem[] = [
   { name: 'Overview', href: '/admin', iconKey: 'overview', shortcutKey: 'H' },
   { name: 'Orders', href: '/admin/orders', iconKey: 'orders', accent: true, shortcutKey: 'O' },
   { name: 'Customers', href: '/admin/customers', iconKey: 'customers', shortcutKey: 'C' },
+  { name: 'KPI Reports', href: '/admin/reports', iconKey: 'reports', shortcutKey: 'K' },
   { name: 'Drivers', href: '/admin/drivers', iconKey: 'drivers', shortcutKey: 'D' },
   { name: 'Vehicles', href: '/admin/vehicles', iconKey: 'vehicles', shortcutKey: 'V' },
   { name: 'Vehicle Types', href: '/admin/vehicles/types', iconKey: 'vehicleTypes' },
@@ -46,6 +48,7 @@ export const ADMIN_QUICK_ACTIONS: AdminQuickAction[] = [
   { label: 'New Fleet Provider', href: '/admin/vendors', param: 'create', shortcut: 'B', iconKey: 'vendors' },
   { label: 'Schedule Maintenance', href: '/admin/maintenance', param: 'create', shortcut: 'M', iconKey: 'maintenance' },
   { label: 'Review Requests & Approvals', href: '/admin', param: 'requests', shortcut: 'R', iconKey: 'requests' },
+  { label: 'Client KPI Report', href: '/admin/reports', param: 'client', shortcut: 'K', iconKey: 'reports' },
 ];
 
 export function isNavigationItemActive(pathname: string, itemHref: string): boolean {

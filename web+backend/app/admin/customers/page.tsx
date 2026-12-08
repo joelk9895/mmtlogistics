@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useKeyboard } from '@/components/KeyboardProvider';
-import { Building2, Phone, Mail, MapPin, CreditCard, FileText, Package, Search, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Users, TrendingUp, AlertTriangle, Shield, Globe, Briefcase, BadgeCheck, UserPlus, Trash2, Link2, Unlink } from 'lucide-react';
+import { BarChart3, Building2, Phone, Mail, MapPin, CreditCard, FileText, Package, Search, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Users, TrendingUp, AlertTriangle, Shield, Globe, Briefcase, BadgeCheck, UserPlus, Trash2, Link2, Unlink } from 'lucide-react';
 import {
   CloseButton,
   EmptyState,
@@ -1347,6 +1347,12 @@ export default function CustomersPage() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] hover:bg-[var(--surface)] transition-colors"
                 >
                   <Package className="w-3.5 h-3.5" /> Orders ({selectedCustomer._count?.orders || 0})
+                </Link>
+                <Link
+                  href={`/admin/reports?customerId=${selectedCustomer.id}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] hover:bg-[var(--surface)] transition-colors"
+                >
+                  <BarChart3 className="w-3.5 h-3.5 text-[var(--accent)]" /> KPI Report
                 </Link>
                 <button onClick={() => { handleEdit(selectedCustomer); }} className="text-xs text-[var(--accent)] font-medium hover:opacity-80 transition-opacity border border-[var(--border)] px-3 py-1.5 rounded-lg">Edit</button>
                 <CloseButton onClick={() => setSelectedCustomer(null)} className="ml-1" />
